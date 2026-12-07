@@ -59,6 +59,12 @@ Run all four checks before pushing. Look at the `--shots` screenshots after visu
   good answer wins. An Overpass `remark` with “runtime error” is a failure, not “nothing nearby”. Photon gives the
   same OSM type/id, which is what venues match on. The e2e run mocks `/overpass/` and `/photon/`: this container
   can’t reach them.
+- **Open Food Facts is asked only on a tap** (`src/lib/off.ts`): its limits are about 10 searches and 15 product
+  reads a minute per IP, and its docs say search isn’t for search-as-you-type. `searchOff` keeps a per-phone log and
+  stops at 9 a minute. What it returns only prefills the new-beer form (`kind: 'new'`, same `log_beer` path, no schema
+  change); a result whose key matches a group beer picks that beer instead. Barcode photos are decoded on the phone:
+  the built-in `BarcodeDetector` where it exists (Android Chrome), else ZXing’s wasm, loaded from this site on the
+  first scan (never from its default CDN) and cached by the service worker. The e2e run mocks `openfoodfacts.org`.
 - **Migrations:** `0001_init.sql` is live; never edit it. Add `0002_….sql` etc., test locally, apply it (setup script or
   connector) and record the file name in `private.schema_migrations`. Check what landed by comparing `md5(prosrc)` per
   function with a local load of the file: tool calls can decode `\uXXXX` in SQL text into the characters themselves.

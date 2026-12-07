@@ -20,6 +20,11 @@ It is a web app you add to your home screen (a PWA): no app store, nothing to pa
   save. You can also record the measure, how it was served, the price and a note. The time is recorded
   automatically, and so is the place: the app looks up pubs, bars and breweries near you on OpenStreetMap. It only
   picks one for you when it is clearly the closest; otherwise it asks.
+- **Finding a beer you haven’t had.** Tap the barcode button and photograph the barcode on a can or bottle, or
+  type a name and tap *Search Open Food Facts*: the beer’s name, brewery, style and ABV are filled in from
+  [Open Food Facts](https://world.openfoodfacts.org), the free food and drink database, for you to check before
+  using. Cask beer has no barcode, and plenty of small-brewery cans aren’t on Open Food Facts yet: then you type it
+  in as before, and the phone remembers that barcode for next time.
 - **No signal? No problem.** Logs are kept on the phone and upload by themselves when there is signal. Edits work
   offline too.
 - **The count.** The headline is the group’s number of different beers against the target, with a pace line, how many
@@ -200,6 +205,11 @@ the first time you log; allow it for pub detection.
   down, [Photon](https://photon.komoot.io) (run by komoot) or the [Private.coffee](https://overpass.private.coffee)
   Overpass server. Pick places by hand (or Home) if you’d rather it didn’t. These services are free and often busy:
   if none answers, the app says which failed and you pick the place yourself.
+- **Open Food Facts:** only when you scan a barcode or tap *Search Open Food Facts*, your phone sends the barcode
+  number or the words you typed to [Open Food Facts](https://world.openfoodfacts.org) (a non-profit), and nothing
+  else of yours. Beer details from it are © Open Food Facts contributors, under the
+  [Open Database License](https://opendatacommons.org/licenses/odbl/1-0/). Barcodes you’ve used are remembered on
+  your phone only. Barcode photos are read on the phone and never uploaded.
 
 ## For developers
 
@@ -212,7 +222,7 @@ the API roles can only read, and only as members. Stats are computed on the phon
 npm install
 npm run dev            # the app (needs a backend: see below)
 npm run typecheck
-npm test               # unit tests: counting, stats, matching, pub ranking, parsing
+npm test               # unit tests: counting, stats, matching, pub ranking, parsing, Open Food Facts
 npm run db:start       # a throwaway local Postgres 16 on port 54329 (for the next three)
 npm run test:db        # the schema, security rules and functions, plus the setup script
 npm run fake-backend   # a local stand-in for Supabase on port 54321; invite code: pint-of-best
@@ -235,6 +245,7 @@ server reads first.
 | `src/lib/stats.ts` | Every number: rules, finds, pace, leaderboard, breakdowns, fun facts |
 | `src/lib/normalize.ts`, `fuzzy.ts` | Beer identity and near-duplicate search (mirrors the SQL) |
 | `src/lib/venues.ts` | OpenStreetMap lookup and pub ranking |
+| `src/lib/off.ts`, `barcode.ts` | Open Food Facts search and barcode lookup; reading barcodes from photos |
 | `supabase/migrations/` | Tables, security rules, functions, storage |
 | `scripts/` | Backend setup, local test Postgres, icon rendering |
 | `tests/` | Unit, database and end-to-end tests, and the fake backend |

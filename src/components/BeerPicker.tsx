@@ -1,9 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { readBarcode } from '../lib/barcode';
 import { beerLine } from '../lib/format';
 import { breweryNames, checkDuplicates, searchBeers } from '../lib/fuzzy';
+import { beerKey } from '../lib/normalize';
+import { lookupBarcode, OffError, rememberBarcode, searchOff, type FoundBeer } from '../lib/off';
 import { parseAbv } from '../lib/parse';
 import type { Stats } from '../lib/stats';
-import { STYLE_FAMILIES } from '../lib/styles';
+import { ALL_STYLES, STYLE_FAMILIES } from '../lib/styles';
 import type { Beer } from '../lib/types';
 import { uuid } from '../lib/uuid';
 import { Banner } from './common';
@@ -30,7 +33,34 @@ export function TagBadge({ tag }: { tag: BeerTag }) {
   return <span className="badge">{tag === 'mine' ? 'You’ve had it' : 'Group has it'}</span>;
 }
 
-/** Parses "4.5", "4,5" or "4.5%"; empty → null; nonsense → NaN. */
+/** What the new-beer form starts with: typed text, or a beer found on Open Food Facts. */
+interface Prefill {
+  name: string;
+  brewery?: string;
+  style?: string | null;
+  abv?: number | null;
+  /** barcode it came from, remembered on this phone once the beer is used */
+  code?: string | null;
+  /** a line saying where the details came from */
+  source?: string;
+  warning?: string;
+}
+
+function fromOff(b: FoundBeer, source: string): Prefill {
+  return {
+    name: b.name,
+    brewery: b.brewery,
+    style: b.style && ALL_STYLES.includes(b.style) ? b.style : null,
+    abv: b.abv,
+    code: b.code,
+    source,
+    warning: b.notDrink ? 'Open Food Facts doesn’t file this barcode under drinks. Check it’s the right product.' : undefined,
+  };
+}
+
+type OffSearch = { query: string; state: 'loading' | 'done' | 'error'; results: FoundBeer[]; error?: string };
+type Scan = { state: 'reading' | 'looking' | 'error'; message?: string };
+
 interface Props {
   value: BeerChoice | null;
   onChange: (c: BeerChoice | null) => void;
@@ -43,10 +73,86 @@ interface Props {
 
 export function BeerPicker({ value, onChange, beers, stats, me, nearby }: Props) {
   const [query, setQuery] = useState('');
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<Prefill | null>(null);
+  const [off, setOff] = useState<OffSearch | null>(null);
+  const [scan, setScan] = useState<Scan | null>(null);
+  const scanRef = useRef<HTMLInputElement>(null);
+  const searchAbort = useRef<AbortController | null>(null);
+  const scanAbort = useRef<AbortController | null>(null);
+  useEffect(
+    () => () => {
+      searchAbort.current?.abort();
+      scanAbort.current?.abort();
+    },
+    [],
+  );
 
   const all = useMemo(() => Object.values(beers), [beers]);
   const hits = useMemo(() => searchBeers(all, query, 8), [all, query]);
+  const offHere = off && off.query === query.trim() ? off : null;
+  // a beer found on Open Food Facts that the group already has is that beer, not a new one
+  const byKey = useMemo(() => {
+    const m = new Map<string, Beer>();
+    for (const b of all) if (!b.merged_into) m.set(b.beer_key || beerKey(b.brewery, b.name), b);
+    return m;
+  }, [all]);
+  const known = (b: FoundBeer) => byKey.get(beerKey(b.brewery, b.name)) ?? null;
+
+  async function searchOpenFoodFacts() {
+    const q = query.trim();
+    searchAbort.current?.abort();
+    const ctrl = (searchAbort.current = new AbortController());
+    setOff({ query: q, state: 'loading', results: [] });
+    try {
+      const results = await searchOff(q, ctrl.signal);
+      if (!ctrl.signal.aborted) setOff({ query: q, state: 'done', results: results.slice(0, 12) });
+    } catch (e) {
+      if (!ctrl.signal.aborted) setOff({ query: q, state: 'error', results: [], error: e instanceof OffError ? e.message : 'Couldn’t search Open Food Facts.' });
+    }
+  }
+
+  function chooseFound(found: FoundBeer, source: string) {
+    const existing = known(found);
+    if (existing) {
+      if (found.code) rememberBarcode(found.code, { name: existing.name, brewery: existing.brewery, style: existing.style, abv: existing.abv });
+      onChange({ kind: 'existing', beer: existing });
+    } else setAdding(fromOff(found, source));
+  }
+
+  async function onScan(input: HTMLInputElement) {
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    scanAbort.current?.abort();
+    const ctrl = (scanAbort.current = new AbortController());
+    const signal = ctrl.signal;
+    setScan({ state: 'reading' });
+    let code: string | null;
+    try {
+      code = await readBarcode(file);
+    } catch {
+      code = null;
+    }
+    if (signal.aborted) return;
+    if (!code) {
+      setScan({ state: 'error', message: 'Couldn’t read a barcode in that photo. Get close, with the barcode flat and sharp, and try again.' });
+      return;
+    }
+    setScan({ state: 'looking' });
+    try {
+      const found = await lookupBarcode(code, signal);
+      if (signal.aborted) return;
+      setScan(null);
+      if (found) chooseFound(found, `From Open Food Facts · barcode ${code}`);
+      else setAdding({ name: '', code, source: `Barcode ${code} isn’t on Open Food Facts yet. Type the beer in and this phone will remember it.` });
+    } catch (e) {
+      if (signal.aborted) return;
+      setScan({
+        state: 'error',
+        message: `${e instanceof OffError ? e.message : 'Couldn’t look up that barcode.'} You can still add the beer yourself (barcode ${code}).`,
+      });
+    }
+  }
 
   if (value) {
     const id = value.kind === 'existing' ? value.beer.id : null;
@@ -76,11 +182,17 @@ export function BeerPicker({ value, onChange, beers, stats, me, nearby }: Props)
   if (adding) {
     return (
       <AddBeer
-        initialName={query}
+        // a scan finishing while the form is open starts it afresh
+        key={[adding.code, adding.name, adding.brewery].join('|')}
+        initial={adding}
         beers={all}
-        onCancel={() => setAdding(false)}
+        onCancel={() => setAdding(null)}
         onUse={(c) => {
-          setAdding(false);
+          if (adding.code && c.kind === 'new') rememberBarcode(adding.code, { name: c.name, brewery: c.brewery, style: c.style, abv: c.abv });
+          if (adding.code && c.kind === 'existing') {
+            rememberBarcode(adding.code, { name: c.beer.name, brewery: c.beer.brewery, style: c.beer.style, abv: c.beer.abv });
+          }
+          setAdding(null);
           onChange(c);
         }}
       />
@@ -102,7 +214,27 @@ export function BeerPicker({ value, onChange, beers, stats, me, nearby }: Props)
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
+        <button className="btn" aria-label="Scan a barcode" title="Scan a barcode" onClick={() => scanRef.current?.click()} disabled={scan?.state === 'reading' || scan?.state === 'looking'}>
+          <Icon name="barcode" />
+        </button>
+        <input ref={scanRef} data-barcode type="file" accept="image/*" capture="environment" hidden onChange={(e) => void onScan(e.currentTarget)} />
       </div>
+      {scan && (
+        <div style={{ marginTop: 8 }}>
+          {scan.state === 'error' ? (
+            <Banner kind="warn">
+              <div>{scan.message}</div>
+              <button className="btn small" style={{ marginTop: 8 }} onClick={() => setScan(null)}>
+                OK
+              </button>
+            </Banner>
+          ) : (
+            <Banner kind="info" icon="barcode">
+              {scan.state === 'reading' ? 'Reading the barcode…' : 'Looking it up on Open Food Facts…'}
+            </Banner>
+          )}
+        </div>
+      )}
       {!query && nearby.length > 0 && (
         <>
           <div className="small muted" style={{ margin: '10px 2px 6px' }}>
@@ -115,12 +247,60 @@ export function BeerPicker({ value, onChange, beers, stats, me, nearby }: Props)
           </div>
         </>
       )}
-      {query && (
+      {query.trim() && (
         <div className="results list">
           {hits.map((h) => (
             <BeerRow key={h.beer.id} beer={h.beer} tag={beerTag(stats, h.beer.id, me)} onPick={() => pick(h.beer)} />
           ))}
-          <button className="item" onClick={() => setAdding(true)}>
+          {!offHere && (
+            <button className="item" onClick={() => void searchOpenFoodFacts()}>
+              <span className="thumb" style={{ width: 36, height: 36 }}>
+                <Icon name="search" />
+              </span>
+              <span className="grow">
+                Search Open Food Facts for <strong>“{query.trim()}”</strong>
+              </span>
+            </button>
+          )}
+          {offHere?.state === 'loading' && (
+            <div className="item small muted" role="status">
+              Searching Open Food Facts…
+            </div>
+          )}
+          {offHere?.state === 'error' && (
+            <div style={{ padding: '8px 12px' }}>
+              <Banner kind="warn">
+                <div>{offHere.error}</div>
+                <button className="btn small" style={{ marginTop: 8 }} onClick={() => void searchOpenFoodFacts()}>
+                  Try again
+                </button>
+              </Banner>
+            </div>
+          )}
+          {offHere?.state === 'done' && (
+            <>
+              <div className="small muted" style={{ padding: '10px 12px 2px' }}>
+                {offHere.results.length ? 'On Open Food Facts' : 'Nothing on Open Food Facts for that.'}
+              </div>
+              {offHere.results.map((b) => {
+                const existing = known(b);
+                return (
+                  <button key={`${b.brewery}|${b.name}`} className="item" onClick={() => chooseFound(b, 'From Open Food Facts')}>
+                    <span className="grow" style={{ minWidth: 0 }}>
+                      <span className="ellipsis" style={{ display: 'block', fontWeight: 600 }}>
+                        {existing?.name ?? b.name}
+                      </span>
+                      <span className="small muted ellipsis" style={{ display: 'block' }}>
+                        {existing ? beerLine(existing.brewery, existing.style, existing.abv) : beerLine(b.brewery, b.style, b.abv)}
+                      </span>
+                    </span>
+                    <TagBadge tag={existing ? beerTag(stats, existing.id, me) : 'new'} />
+                  </button>
+                );
+              })}
+            </>
+          )}
+          <button className="item" onClick={() => setAdding({ name: query })}>
             <span className="thumb" style={{ width: 36, height: 36 }}>
               <Icon name="plus" />
             </span>
@@ -130,8 +310,8 @@ export function BeerPicker({ value, onChange, beers, stats, me, nearby }: Props)
           </button>
         </div>
       )}
-      {!query && (
-        <button className="btn small ghost" style={{ marginTop: 6 }} onClick={() => setAdding(true)}>
+      {!query.trim() && (
+        <button className="btn small ghost" style={{ marginTop: 6 }} onClick={() => setAdding({ name: '' })}>
           <Icon name="plus" size={18} /> Add a new beer
         </button>
       )}
@@ -173,20 +353,20 @@ export function StyleSelect({ value, onChange }: { value: string; onChange: (v: 
 }
 
 function AddBeer({
-  initialName,
+  initial,
   beers,
   onUse,
   onCancel,
 }: {
-  initialName: string;
+  initial: Prefill;
   beers: Beer[];
   onUse: (c: BeerChoice) => void;
   onCancel: () => void;
 }) {
-  const [name, setName] = useState(initialName.trim());
-  const [brewery, setBrewery] = useState('');
-  const [style, setStyle] = useState('');
-  const [abvText, setAbvText] = useState('');
+  const [name, setName] = useState(initial.name.trim());
+  const [brewery, setBrewery] = useState(initial.brewery ?? '');
+  const [style, setStyle] = useState(initial.style ?? '');
+  const [abvText, setAbvText] = useState(initial.abv == null ? '' : String(initial.abv));
   const breweries = useMemo(() => breweryNames(beers), [beers]);
   const dup = useMemo(
     () => (name.trim() && brewery.trim() ? checkDuplicates(beers, name, brewery) : { exact: null, similar: [] }),
@@ -204,6 +384,13 @@ function AddBeer({
           Cancel
         </button>
       </div>
+      {initial.source && (
+        <p className="small muted" style={{ margin: 0 }}>
+          {initial.source}
+          {initial.brewery ? '. Check it against the can or pump clip.' : ''}
+        </p>
+      )}
+      {initial.warning && <Banner kind="warn">{initial.warning}</Banner>}
       <label className="field">
         Beer name
         <input className="input" value={name} onChange={(e) => setName(e.target.value)} autoCapitalize="words" />
