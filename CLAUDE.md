@@ -1,0 +1,57 @@
+# Beer 1000: notes for Claude
+
+A PWA for a group of three friends logging beers toward 1,000 different beers in 2027 (practice run before
+then). The README is the user-facing guide; this file is for working on the code.
+
+## Status
+
+- The app, schema and tests are complete and passing locally against a fake Supabase.
+- **The real Supabase project may not exist yet.** If `public/app-config.json` is empty, the backend still needs
+  setting up: `npm run setup:supabase -- --project-ref <ref>` (README, “Set up the backend”). From a cloud session
+  this only works when the environment has a network secret for `api.supabase.com`; never ask for the token in chat.
+- Hosting plan: Cloudflare Pages (`npm run build`, output `dist`).
+
+## Commands
+
+```bash
+npm run typecheck && npm test        # types + unit tests (fast, no services)
+npm run db:start                      # local Postgres 16 on 127.0.0.1:54329 (preinstalled in the cloud image)
+npm run test:db                       # schema/RLS/RPC tests + setup script against a mock Management API
+npm run e2e                           # build + Playwright (global install, loaded via createRequire) vs fake backend
+npm run e2e -- --shots                # also seeds a month of data, screenshots to tests/e2e/shots/ (git-ignored)
+npm run fake-backend                  # stand-in Supabase on :54321 for `npm run dev`; invite code pint-of-best
+```
+
+Run all four checks before pushing. Look at the `--shots` screenshots after visual changes.
+
+## Invariants (break these and the counts go wrong)
+
+- **Beer identity** = `brewery_key|norm_text(name)`. `src/lib/normalize.ts` mirrors `private.norm_text`,
+  `private.brewery_key` and `private.beer_key` in the migration exactly; change both together (tests/db compares them).
+- **Writes only through SECURITY DEFINER functions** (`log_beer`, `update_log`, `delete_log`, `update_beer`,
+  `merge_beers`, `update_venue`, `update_profile`, `update_settings`). API roles get `select` only, and RLS limits
+  reads to members. Sign-up is gated by a trigger on `auth.users` (invite code in `private.app_config` + member cap).
+- **Log ids come from the phone** so retries can’t duplicate. Beer/venue details always travel with ids so things
+  created offline still resolve (`resolve_beer`, `resolve_venue`).
+- **Offline outbox** (`src/lib/sync.ts`): items carry `rev` (bumped per edit) and `created` (already on the server →
+  send `update_log`). Photo paths change per revision (`<uid>/<id>-r<rev>.jpg`). An edit made during an upload is
+  re-sent, never dropped. Deleting is online-only.
+- **Rules are applied by the app** from the `settings` row (`ruleCheck` in `stats.ts`); raw logs never change when
+  rules do. Settings lock at `starts_at` (enforced in `update_settings`).
+- **Stats are pure functions** of synced data + pending logs, in `settings.timezone` (Europe/London). A beer day runs
+  04:00–04:00 local time (`beerDayKey`, correct on clock-change nights). The leaderboard ranks by first finds, which
+  sum to the group total.
+- **Pub auto-pick only when confident** (`rankCandidates`): within reach, and a clear margin over the runner-up, or
+  you’re still where your last log was. Never override a place the user chose.
+- **Migrations:** `0001_init.sql` may be live; don’t edit it. Add `0002_….sql` etc. The setup script records applied
+  files in `private.schema_migrations`.
+
+## Conventions
+
+- UI copy: British English, sentence case, curly apostrophes (’) in user-facing strings (tests match them).
+- Charts follow the dataviz rules already in `src/components/charts.tsx` and `src/styles.css`: a person’s colour is
+  `--series-<colour_slot>`, group-level marks use `--group`, magnitude uses `--seq-1..6`. One y-axis only. Every chart
+  has a tooltip and a “Show table” view. Status colour always comes with an icon and words.
+- Never commit the invite code, access tokens or members’ emails. `public/app-config.json` (URL + publishable key) is
+  meant to be public.
+- No model names or identifiers in commits, code or docs.
