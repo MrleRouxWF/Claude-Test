@@ -29,6 +29,9 @@ It is a web app you add to your home screen (a PWA): no app store, nothing to pa
   most divisive beers, ratings, styles, strength, places, breweries, fun facts and money spent. Every chart has a
   table view.
 - **Practice run.** Anything logged before the start date is a practice run, kept apart from the real count.
+- **Beer lists.** Paste in a festival programme, a pub’s tap list or a bottle shop’s shelf and see at a glance which
+  beers are new to the group. Tap one to log it. Lists are shared with the group and work with no signal. See
+  [Beer lists](#beer-lists).
 - **Your data is yours.** Anyone can download every log as a spreadsheet (Me → Your data).
 
 ## How the counting works
@@ -164,6 +167,41 @@ Then **add it to the home screen**:
 The group is capped at 3 people (change it in Me → Rules before the start). Location permission is asked for
 the first time you log; allow it for pub detection.
 
+## Beer lists
+
+Beers → **Lists** → **New list**: give it a name and paste the beers in, one per line. The app reads most shapes:
+
+```text
+CASK BAR
+Thornbridge – Jaipur – IPA – 5.9%
+Abbeydale | Moonshine | 4.3% | Pale
+Neck Oil (Beavertown) 4.3% £5.80
+Kirkstall Three Swords 4.5%
+```
+
+Headings, prices, sizes and bullets are left out, and a beer listed twice is kept once. A spreadsheet works too: copy
+its columns with the header row (Brewery, Beer, Style, ABV in any order) and paste. Before you save, it shows what it
+understood, what’s new to the group, and any lines it couldn’t place (usually a missing brewery: add it, or fill in
+“Every beer is from one brewery” for a taproom list).
+
+A list never changes the count. A beer on it only counts once someone logs it, as usual. Anyone in the group can
+change or delete any list. Lists can be read with no signal, but saving one needs the internet.
+
+### Switching lists on (once)
+
+Lists need a database update, [`supabase/migrations/0002_beer_lists.sql`](supabase/migrations/0002_beer_lists.sql).
+Until it’s applied, the Lists screen says they aren’t switched on and the rest of the app works as before. Pick one:
+
+- **Claude with the Supabase connector:** ask Claude to apply `0002_beer_lists.sql` to the project and record it in
+  `private.schema_migrations`.
+- **The setup script** (access token route, or on your own computer as in
+  [step 2](#2-set-up-the-database-pick-one-way)): run it again. It applies only the files it hasn’t applied before.
+- **By hand:** paste the whole file into the **SQL Editor** and run it. Then run
+  `insert into private.schema_migrations (name) values ('0002_beer_lists.sql');` so the setup script knows (skip this
+  if that table doesn’t exist).
+
+Then tap the sync button on Home (the circular arrows), or reopen the app.
+
 ## Looking after it
 
 - **The free project pauses after a week of no use.** If nobody opens the app for 7 days, Supabase pauses the
@@ -200,12 +238,14 @@ the first time you log; allow it for pub detection.
   down, [Photon](https://photon.komoot.io) (run by komoot) or the [Private.coffee](https://overpass.private.coffee)
   Overpass server. Pick places by hand (or Home) if you’d rather it didn’t. These services are free and often busy:
   if none answers, the app says which failed and you pick the place yourself.
+- **Beer lists** are stored with the group’s data and visible only to the group. Pasting a list sends nothing anywhere
+  else.
 
 ## For developers
 
 **Stack:** React 19, TypeScript, Vite with `vite-plugin-pwa`. Backend: Supabase (Postgres, Auth, Storage). Every
-write goes through a Postgres function in [`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql);
-the API roles can only read, and only as members. Stats are computed on the phone from the synced data
+write goes through a Postgres function in [`supabase/migrations/`](supabase/migrations/); the API roles can only
+read, and only as members. Stats are computed on the phone from the synced data
 ([`src/lib/stats.ts`](src/lib/stats.ts)), so every phone shows the same numbers.
 
 ```bash
@@ -228,13 +268,14 @@ server reads first.
 
 | Where | What |
 | --- | --- |
-| `src/screens/` | Home, Log (new and edit), Beers, Beer, Person, Place, Stats, Me, sign-in |
+| `src/screens/` | Home, Log (new and edit), Beers, Beer, Lists, Person, Place, Stats, Me, sign-in |
 | `src/components/` | Beer and place pickers, charts, shared bits, icons |
 | `src/lib/sync.ts` | Talking to Supabase; the offline outbox (IndexedDB) and its retry rules |
 | `src/lib/store.ts` | App state, and merging uploaded data with logs still waiting to upload |
 | `src/lib/stats.ts` | Every number: rules, finds, pace, leaderboard, breakdowns, fun facts |
 | `src/lib/normalize.ts`, `fuzzy.ts` | Beer identity and near-duplicate search (mirrors the SQL) |
 | `src/lib/venues.ts` | OpenStreetMap lookup and pub ranking |
+| `src/lib/lists.ts` | Reading pasted beer lists (festival programmes, tap lists, spreadsheets) and matching them to the group’s beers |
 | `supabase/migrations/` | Tables, security rules, functions, storage |
 | `scripts/` | Backend setup, local test Postgres, icon rendering |
 | `tests/` | Unit, database and end-to-end tests, and the fake backend |

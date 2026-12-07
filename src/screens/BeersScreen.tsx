@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Avatar, Empty, Thumb, Topbar } from '../components/common';
+import { Icon } from '../components/Icon';
 import { summarise, type BeerSummary } from '../lib/catalogue';
 import { beerLine, dec1, int } from '../lib/format';
 import { searchBeers } from '../lib/fuzzy';
@@ -38,7 +39,10 @@ export function BeersScreen() {
   return (
     <>
       <Topbar title="Beers">
-        <span className="muted small">{int(all.size)} in the list</span>
+        <span className="muted small">{int(all.size)} logged</span>
+        <a className="btn small" href="#/lists">
+          <Icon name="list" size={18} /> Lists
+        </a>
       </Topbar>
       <input
         className="input"

@@ -1,8 +1,8 @@
 // End-to-end: the built app in a phone-sized Chromium, against the fake
 // Supabase (real migrations on local Postgres). Covers joining, logging with
 // a photo and pub detection, a second person, logging offline, editing,
-// merging duplicates, the rules, the member cap, the stats screens and the
-// backup map service.
+// merging duplicates, the rules, the member cap, the stats screens, the
+// backup map service, and beer lists (paste, browse, log from, share).
 //
 //   npm run build && node tests/e2e/run.mjs [--shots]
 //
@@ -104,6 +104,17 @@ async function photo(page, hue) {
   const bytes = await makeJpeg(page, hue);
   await page.locator('input[type=file][capture]').setInputFiles({ name: `beer-${++photoSeq}.jpg`, mimeType: 'image/jpeg', buffer: Buffer.from(bytes) });
   await page.getByRole('img', { name: 'Your beer' }).waitFor();
+}
+
+// screenshots without the toasts earlier steps left on screen
+const QUIET = '.toasts { display: none !important; }';
+// full-page shots: the fixed tab bar would land in the middle of the page
+const WHOLE = `${QUIET} .nav { display: none !important; }`;
+
+function shot(name) {
+  const dir = join(root, 'tests', 'e2e', 'shots');
+  mkdirSync(dir, { recursive: true });
+  return join(dir, name);
 }
 
 async function joinGroup(page, name, email) {
@@ -391,6 +402,136 @@ await step('with the main map server down, nearby places come from the backup; w
   await context.route(/overpass/, (route) => route.fulfill(json(OSM)));
   await page.getByRole('button', { name: 'Try again' }).click();
   await page.getByRole('button', { name: /North Bar/ }).waitFor();
+});
+
+const FESTIVAL = `CASK BAR
+Abbeydale | Moonshine | 4.3% | Pale
+The Kernel | Table Beer | 3.0% | Pale
+Samuel Smith | Yorkshire Stingo | 8% | Old Ale
+Thornbridge | Jaipur | 5.9% | IPA
+Thornbridge | JAIPUR | 5.9% | IPA
+KEG BAR
+Northern Monk | Faith | 5.4% | Hazy Pale
+Mystery Ale 4.0%
+Kirkstall Three Swords 4.5%`;
+let listId;
+
+await step('a pasted festival list is checked, saved and shared', async () => {
+  const { page } = A;
+  await page.goto(`${site.url}/#/beers`);
+  await page.getByRole('link', { name: 'Lists' }).click();
+  await page.getByText('No lists yet').waitFor();
+  await page.getByRole('link', { name: 'New list' }).click();
+  await page.getByLabel('Name').fill('Leeds Beer Festival');
+  await page.getByLabel('The beers').fill(FESTIVAL);
+  await page.getByText('Left out as headings: CASK BAR, KEG BAR.').waitFor();
+  await page.getByText('1 repeat left out.').waitFor();
+  await page.getByText('2 lines have no brewery and will be left out: “Mystery Ale” (line 9), “Kirkstall Three Swords” (line 10).', { exact: false }).waitFor();
+  // 5 beers: Jaipur once; Table Beer and Faith are Jamie’s; Stingo was logged without a photo, so it’s still new
+  await page.getByText('3 new to the group', { exact: false }).first().waitFor();
+  const preview = page.getByLabel('Preview');
+  assert.equal(await preview.locator('.item').count(), 5);
+  await preview.locator('.item', { hasText: 'Table Beer' }).getByText('You’ve had it').waitFor();
+  if (SHOTS) await page.screenshot({ path: shot('list-new.png'), fullPage: true, style: WHOLE });
+  await page.getByRole('button', { name: 'Save list (5 beers)' }).click();
+  await expectToast(page, /Saved “Leeds Beer Festival”: 5 beers/);
+  await page.getByRole('heading', { name: 'Leeds Beer Festival' }).waitFor();
+  const lists = await q(`select id, name, item_count from public.beer_lists`);
+  assert.deepEqual(lists.map(({ name, item_count }) => ({ name, item_count })), [{ name: 'Leeds Beer Festival', item_count: 5 }]);
+  listId = lists[0].id;
+  assert.deepEqual(
+    (await q(`select name, brewery, style, abv::float from public.beer_list_items order by pos`)).map((r) => `${r.brewery}/${r.name}/${r.style}/${r.abv}`),
+    ['Abbeydale/Moonshine/Pale Ale/4.3', 'The Kernel/Table Beer/Pale Ale/3', 'Samuel Smith/Yorkshire Stingo/Old Ale/8', 'Thornbridge/Jaipur/IPA/5.9', 'Northern Monk/Faith/Pale Ale/5.4'],
+  );
+});
+
+await step('the list shows what’s new to the group; a beer logged from it ticks off', async () => {
+  const { page } = A;
+  await page.getByRole('button', { name: 'New (3)' }).waitFor();
+  assert.deepEqual(await page.locator('.card.list .item .ellipsis[style*="font-weight: 600"]').allInnerTexts(), ['Moonshine', 'Yorkshire Stingo', 'Jaipur']);
+  if (SHOTS) await page.screenshot({ path: shot('list.png'), fullPage: true, style: WHOLE });
+  await page.getByRole('button', { name: /^Jaipur/ }).click();
+  await page.getByRole('heading', { name: 'Log a beer' }).waitFor();
+  await page.getByText('From the list “Leeds Beer Festival”').waitFor();
+  assert.equal(await page.getByLabel('Brewery').inputValue(), 'Thornbridge');
+  assert.equal(await page.getByLabel('ABV %').inputValue(), '5.9');
+  await page.getByRole('button', { name: 'Use this beer' }).click();
+  await photo(page, 45);
+  await pickRating(page, 9);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expectToast(page, /logged/);
+  // back on the list, where Jaipur is no longer new
+  await page.getByRole('button', { name: 'New (2)' }).waitFor();
+  await page.getByRole('button', { name: 'All (5)' }).click();
+  await page.getByRole('button', { name: /^Jaipur.*You’ve had it/ }).waitFor();
+  await eventually(`select count(*)::int n from public.logs l join public.beers b on b.id = l.beer_id where b.name = 'Jaipur'`, [{ n: 1 }]);
+  // a beer the group has is picked straight away
+  await page.getByRole('button', { name: /^Faith/ }).click();
+  await page.locator('.picked', { hasText: 'Faith' }).waitFor();
+  await page.getByRole('button', { name: 'Close' }).click();
+  await page.getByRole('button', { name: 'Throw away' }).click();
+});
+
+await step('beers on lists turn up when searching for a beer to log', async () => {
+  const { page } = A;
+  await page.goto(`${site.url}/#/`);
+  await openLog(page);
+  await page.getByLabel('Search beers').fill('moonsh');
+  await page.getByText('On your lists').waitFor();
+  if (SHOTS) await page.screenshot({ path: shot('list-search.png'), style: QUIET });
+  await page.getByRole('button', { name: /^Moonshine.*Leeds Beer Festival/ }).click();
+  await page.getByText('From the list “Leeds Beer Festival”').waitFor();
+  assert.equal(await page.getByLabel('Beer name').inputValue(), 'Moonshine');
+  await page.getByRole('button', { name: 'Cancel' }).click();
+});
+
+await step('the other phone gets the list, and can read it with no signal', async () => {
+  const { page, context } = B;
+  await page.goto(`${site.url}/#/lists`);
+  await page.reload();
+  await page.getByRole('link', { name: /Leeds Beer Festival/ }).click();
+  // Sam had Table Beer; Jaipur and Faith are Jamie’s
+  await page.getByRole('button', { name: 'New to me (4)' }).click();
+  await page.getByRole('button', { name: /^Jaipur.*Group has it/ }).waitFor();
+  await context.setOffline(true);
+  await nav(page, '#/');
+  await nav(page, `#/list/${listId}`);
+  await page.getByRole('button', { name: 'New (2)' }).waitFor();
+  await context.setOffline(false);
+});
+
+await step('a list can be changed and deleted by anyone in the group', async () => {
+  const { page } = B;
+  await page.getByRole('link', { name: 'Edit' }).click();
+  await page.getByLabel('Name').fill('Leeds Beer Festival 2027');
+  const text = await page.getByLabel('The beers').inputValue();
+  assert.ok(text.startsWith('Abbeydale – Moonshine – Pale Ale – 4.3%'), text);
+  await page.getByLabel('The beers').fill(`${text}\nKirkstall – Three Swords – 4.5%`);
+  await page.getByRole('button', { name: 'Save list (6 beers)' }).click();
+  await page.getByRole('heading', { name: 'Leeds Beer Festival 2027' }).waitFor();
+  await eventually(`select name, item_count from public.beer_lists`, [{ name: 'Leeds Beer Festival 2027', item_count: 6 }]);
+  await page.getByRole('link', { name: 'Edit' }).click();
+  await page.getByRole('button', { name: 'Delete list' }).click();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await page.getByText('No lists yet').waitFor();
+  await eventually(`select count(*)::int n from public.beer_lists where deleted_at is null`, [{ n: 0 }]);
+  // the first phone hears about it
+  await A.page.goto(`${site.url}/#/lists`);
+  await A.page.reload();
+  await A.page.getByText('No lists yet').waitFor();
+});
+
+await step('before the database update, lists say they aren’t switched on', async () => {
+  await q(`alter function public.get_lists(timestamptz) rename to get_lists_hidden`);
+  try {
+    const { page } = B;
+    await page.goto(`${site.url}/#/lists`);
+    await page.reload();
+    await page.getByText('Lists aren’t switched on yet', { exact: false }).waitFor();
+    assert.equal(await page.getByRole('link', { name: 'New list' }).count(), 0);
+  } finally {
+    await q(`alter function public.get_lists_hidden(timestamptz) rename to get_lists`);
+  }
 });
 
 if (SHOTS) await screenshots();

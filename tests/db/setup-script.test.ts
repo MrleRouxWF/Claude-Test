@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type pg from 'pg';
-import { createTestDb } from './helpers';
+import { createTestDb, migrationFiles } from './helpers';
 
 const REF = 'abcdefghijklmnopqrst';
 const TOKEN = 'sbp_test_token';
@@ -118,10 +118,10 @@ describe('setup script on a new project', () => {
     const r = await run(api.url, ['--config-out', config, '--site-url', 'https://beer.example.org/']);
     expect(r.code, r.out).toBe(0);
     expect(r.out).toContain('Using your only project');
-    expect(r.out).toContain('Applying 0001_init.sql');
+    for (const f of migrationFiles()) expect(r.out).toContain(`Applying ${f}`);
     expect(r.out).toContain('Check: invite code works; 0 member(s) so far.');
 
-    expect((await one(pool, `select count(*)::int as n from private.schema_migrations`)).n).toBe(1);
+    expect((await one(pool, `select count(*)::int as n from private.schema_migrations`)).n).toBe(migrationFiles().length);
     expect((await one(pool, `select max_members from public.settings`)).max_members).toBe(3);
 
     const code = await inviteCode(pool);
@@ -161,7 +161,8 @@ describe('setup script on a project set up by hand', () => {
   let api: Mock;
 
   beforeAll(async () => {
-    ({ pool, drop } = await createTestDb()); // migration already run, as if pasted into the SQL editor
+    // the first migration pasted into the SQL editor, as the README once said to
+    ({ pool, drop } = await createTestDb({ migrations: ['0001_init.sql'] }));
     api = await mockApi(pool);
   });
   afterAll(async () => {
@@ -169,13 +170,17 @@ describe('setup script on a project set up by hand', () => {
     await drop?.();
   });
 
-  it('records the migration instead of running it twice', async () => {
+  it('records the first migration instead of running it twice, then applies the rest', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'beer-setup-'));
     const r = await run(api.url, ['--project-ref', REF, '--config-out', join(dir, 'c.json')]);
     expect(r.code, r.out).toBe(0);
     expect(r.out).toContain('run by hand: recording it');
-    expect(r.out).toContain('Up to date.');
-    expect((await one(pool, `select name from private.schema_migrations`)).name).toBe('0001_init.sql');
+    expect(r.out).not.toContain('Applying 0001_init.sql');
+    for (const f of migrationFiles().slice(1)) expect(r.out).toContain(`Applying ${f}`);
+    const rows = (await pool.query(`select name from private.schema_migrations order by name`)).rows;
+    expect(rows.map((x) => x.name)).toEqual(migrationFiles());
+    const again = await run(api.url, ['--project-ref', REF, '--config-out', join(dir, 'c.json')]);
+    expect(again.out).toContain('Up to date.');
   });
 
   it('won’t write a legacy anon key or a disabled publishable key', async () => {
