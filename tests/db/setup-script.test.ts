@@ -21,7 +21,12 @@ interface Mock {
   close: () => Promise<void>;
 }
 
-async function mockApi(pool: pg.Pool): Promise<Mock> {
+const KEYS = [
+  { name: 'anon', api_key: 'eyJhbGciOiJIUzI1NiJ9.anon.sig', type: 'legacy' },
+  { name: 'default', api_key: 'sb_publishable_test123', type: 'publishable' },
+];
+
+async function mockApi(pool: pg.Pool, keys: Array<Record<string, unknown>> = KEYS): Promise<Mock> {
   const authPatches: Mock['authPatches'] = [];
   const server: Server = createServer(async (req, res) => {
     const send = (status: number, body: unknown) => {
@@ -55,12 +60,7 @@ async function mockApi(pool: pg.Pool): Promise<Mock> {
       authPatches.push(body);
       return send(200, body);
     }
-    if (req.method === 'GET' && rest === '/api-keys') {
-      return send(200, [
-        { name: 'anon', api_key: 'eyJhbGciOiJIUzI1NiJ9.anon.sig', type: 'legacy' },
-        { name: 'default', api_key: 'sb_publishable_test123', type: 'publishable' },
-      ]);
-    }
+    if (req.method === 'GET' && rest === '/api-keys') return send(200, keys);
     return send(404, { message: 'Not found' });
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -176,5 +176,19 @@ describe('setup script on a project set up by hand', () => {
     expect(r.out).toContain('run by hand: recording it');
     expect(r.out).toContain('Up to date.');
     expect((await one(pool, `select name from private.schema_migrations`)).name).toBe('0001_init.sql');
+  });
+
+  it('won’t write a legacy anon key or a disabled publishable key', async () => {
+    // Supabase stops accepting legacy keys at the end of 2026
+    const legacy = await mockApi(pool, [KEYS[0], { ...KEYS[1], disabled: true }]);
+    try {
+      const dir = mkdtempSync(join(tmpdir(), 'beer-setup-'));
+      const r = await run(legacy.url, ['--project-ref', REF, '--config-out', join(dir, 'c.json')]);
+      expect(r.code).toBe(1);
+      expect(r.out).toContain('no publishable key');
+      expect(existsSync(join(dir, 'c.json'))).toBe(false);
+    } finally {
+      await legacy.close();
+    }
   });
 });

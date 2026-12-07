@@ -16,7 +16,7 @@ const SPECIAL: ReadonlyArray<readonly [string, string]> = [
 
 /** Lower-case, strip accents and punctuation, "&" → "and", single spaces. */
 export function normText(s: string | null | undefined): string {
-  let v = (s ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  let v = (s ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   for (const [from, to] of SPECIAL) v = v.split(from).join(to);
   v = v.split('&').join(' and ');
   v = v.replace(/['’‘`´]/g, '');

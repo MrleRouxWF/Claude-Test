@@ -56,6 +56,10 @@ It is a web app you add to your home screen (a PWA): no app store, nothing to pa
 
 ## Set up the backend
 
+**Already done for this group:** the Supabase project is `beer-1000` in London, and `public/app-config.json` points
+at it. It needs one setting that code can’t change: **“Confirm email” must be off** (step C3 below). Read on only to
+rebuild the backend from scratch.
+
 The app keeps its data in [Supabase](https://supabase.com) (a hosted Postgres database with sign-in and photo
 storage). The free plan is enough. This is a one-off job of about 15 minutes.
 
@@ -69,13 +73,17 @@ storage). The free plan is enough. This is a one-off job of about 15 minutes.
 
 ### 2. Set up the database: pick one way
 
-**A. Let Claude Code do it (recommended if you use Claude Code on the web).**
+**A. Let Claude do it.**
 
-1. In Supabase, go to **Account → Access Tokens** and generate a token.
-2. In Claude Code, open the settings for this repo’s cloud **environment** and add a **network secret** for the host
-   `api.supabase.com` holding that token (as an `Authorization: Bearer` header). Don’t paste the token into a chat.
-3. Start a **new** session on this repo (so it picks up the secret) and ask: *“Run the Supabase setup script for
-   project `<project ref>` and commit public/app-config.json.”*
+- **With the Supabase connector** (how this group’s backend was set up): ask Claude to set up the backend for project
+  `<project ref>` through the connector. The connector can’t change sign-in settings, so do step C3 yourself.
+- **With an access token**, in Claude Code on the web:
+  1. In Supabase, go to **Account → Access Tokens** and generate a token.
+  2. In Claude Code, open the settings for this repo’s cloud **environment** and add a **network secret** for the
+     host `api.supabase.com` holding that token (as an `Authorization: Bearer` header). Don’t paste the token into a
+     chat.
+  3. Start a **new** session on this repo (so it picks up the secret) and ask: *“Run the Supabase setup script for
+     project `<project ref>` and commit public/app-config.json.”*
 
 **B. On your own computer** (needs [Node.js](https://nodejs.org) 20 or later):
 
@@ -89,12 +97,12 @@ $env:SUPABASE_ACCESS_TOKEN="sbp_your_token"; npm run setup:supabase -- --project
 
 Then commit and push the updated `public/app-config.json`.
 
-Ways A and B run [`scripts/setup-supabase.mjs`](scripts/setup-supabase.mjs). It:
+The access-token route and B run [`scripts/setup-supabase.mjs`](scripts/setup-supabase.mjs). It:
 
 - creates the tables, security rules and photo storage;
 - switches off confirmation emails (the invite code keeps strangers out instead);
 - generates an invite code and prints it;
-- writes the project address and public key to `public/app-config.json`.
+- writes the project address and publishable key to `public/app-config.json`.
 
 It is safe to run again. Use `--dry-run` to see what it would do, and `--new-invite-code` to change the code.
 
@@ -108,13 +116,14 @@ It is safe to run again. Use `--dry-run` to see what it would do, and `--new-inv
    ```
 3. **Authentication → Sign In / Providers → Email**: turn **off** “Confirm email”, and set the minimum password
    length to 8.
-4. **Project Settings → API Keys**: copy the project URL and the **publishable** key (or the legacy `anon` key) into
-   `public/app-config.json`, then commit and push it:
+4. **Project Settings → API Keys**: copy the project URL and the **publishable** key into `public/app-config.json`,
+   then commit and push it:
    ```json
    { "supabaseUrl": "https://<project ref>.supabase.co", "supabaseAnonKey": "sb_publishable_…" }
    ```
+   Not the legacy `anon` key: Supabase stops accepting legacy keys at the end of 2026.
 
-**Is it safe to commit that key?** Yes: the publishable/anon key is designed to be public. The database rules stop
+**Is it safe to commit that key?** Yes: the publishable key is designed to be public. The database rules stop
 anyone who isn’t a signed-in member from seeing or changing anything. The thing to keep private is the **invite
 code**: never commit it.
 
@@ -161,6 +170,9 @@ the first time you log; allow it for pub detection.
   where email = 'mate@example.com';
   ```
   They then sign in with that and change it in **Me → Account → Change password**.
+- **Security Advisor warnings are expected.** Supabase lists the app’s functions under “SECURITY DEFINER function
+  executable”. That’s by design: each one checks you’re a member before doing anything, and `check_invite` has to
+  work before you sign in. Don’t follow its advice to revoke them: the app would stop working.
 - **A new invite code:** `npm run setup:supabase -- --project-ref <ref> --new-invite-code`, or in the SQL Editor:
   `update private.app_config set value = 'new-code-here' where key = 'invite_code';`
 - **Changing a locked rule** (only if everyone agrees): in the SQL Editor, for example

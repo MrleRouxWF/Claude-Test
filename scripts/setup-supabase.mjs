@@ -216,19 +216,20 @@ const keys = await api('GET', `/projects/${ref}/api-keys?reveal=false`).catch((e
   if (e.status === 400) return api('GET', `/projects/${ref}/api-keys`);
   throw e;
 });
-// Prefer the new publishable key; fall back to the legacy anon key. Both are
-// meant to be public: the database rules decide what they can do.
-const pick =
-  keys.find((k) => k.type === 'publishable' && k.api_key) ??
-  keys.find((k) => k.name === 'anon' && k.api_key);
-if (!pick) fail('Couldn’t find a publishable (or anon) key for the project.');
+// Only the publishable key (sb_publishable_…). It is meant to be public: the
+// database rules decide what it can do. No fallback to the legacy anon key:
+// Supabase stops accepting legacy keys at the end of 2026.
+const pick = keys.find((k) => k.type === 'publishable' && k.api_key && !k.disabled);
+if (!pick) {
+  fail('The project has no publishable key. In its dashboard, open Project Settings → API Keys and create one, then run this again.');
+}
 if (/[·•*]|\.\.\./.test(pick.api_key)) fail('Supabase returned a masked key. Copy the publishable key from the dashboard into public/app-config.json instead.');
 const config = { supabaseUrl: `https://${ref}.supabase.co`, supabaseAnonKey: pick.api_key };
 const out = resolve(opt['config-out'] ?? join(root, 'public', 'app-config.json'));
-if (dry) say(`  Would write ${relative(process.cwd(), out)}: ${config.supabaseUrl} with the ${pick.type === 'publishable' ? 'publishable' : 'anon'} key`);
+if (dry) say(`  Would write ${relative(process.cwd(), out)}: ${config.supabaseUrl} with the publishable key`);
 else {
   writeFileSync(out, `${JSON.stringify(config, null, 2)}\n`);
-  say(`  Wrote ${relative(process.cwd(), out)} (${config.supabaseUrl}, ${pick.type === 'publishable' ? 'publishable' : 'anon'} key).`);
+  say(`  Wrote ${relative(process.cwd(), out)} (${config.supabaseUrl}, publishable key).`);
 }
 
 // ---------------------------------------------------------------- check

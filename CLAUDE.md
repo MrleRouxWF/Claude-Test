@@ -6,9 +6,14 @@ then). The README is the user-facing guide; this file is for working on the code
 ## Status
 
 - The app, schema and tests are complete and passing locally against a fake Supabase.
-- **The real Supabase project may not exist yet.** If `public/app-config.json` is empty, the backend still needs
-  setting up: `npm run setup:supabase -- --project-ref <ref>` (README, “Set up the backend”). From a cloud session
-  this only works when the environment has a network secret for `api.supabase.com`; never ask for the token in chat.
+- **The Supabase project is live**: `beer-1000` (London, free plan); URL and publishable key in
+  `public/app-config.json`. It was set up through the Supabase connector (MCP): it runs SQL but can’t change auth
+  settings, so “Confirm email” has to be switched off by hand in the dashboard. This repo’s cloud environment couldn’t
+  reach `*.supabase.co` or `api.supabase.com` (network policy).
+- Use the publishable key (`sb_publishable_…`), never the legacy `anon` JWT: Supabase retires legacy keys at the end
+  of 2026.
+- Security Advisor’s “SECURITY DEFINER function executable” warnings are by design (each public function calls
+  `private.require_member()`; `check_invite` is for sign-up). Never revoke them.
 - Hosting plan: Cloudflare Pages (`npm run build`, output `dist`).
 
 ## Commands
@@ -43,8 +48,10 @@ Run all four checks before pushing. Look at the `--shots` screenshots after visu
   sum to the group total.
 - **Pub auto-pick only when confident** (`rankCandidates`): within reach, and a clear margin over the runner-up, or
   you’re still where your last log was. Never override a place the user chose.
-- **Migrations:** `0001_init.sql` may be live; don’t edit it. Add `0002_….sql` etc. The setup script records applied
-  files in `private.schema_migrations`.
+- **Migrations:** `0001_init.sql` is live; never edit it. Add `0002_….sql` etc., test locally, apply it (setup script or
+  connector) and record the file name in `private.schema_migrations`. Check what landed by comparing `md5(prosrc)` per
+  function with a local load of the file: tool calls can decode `\uXXXX` in SQL text into the characters themselves.
+  `private.norm_text`’s regex holds literal (invisible) U+0300–U+036F; never retype it.
 
 ## Conventions
 
