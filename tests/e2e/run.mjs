@@ -1,0 +1,467 @@
+// End-to-end: the built app in a phone-sized Chromium, against the fake
+// Supabase (real migrations on local Postgres). Covers joining, logging with
+// a photo and pub detection, a second person, logging offline, editing,
+// merging duplicates, the rules, the member cap and the stats screens.
+//
+//   npm run build && node tests/e2e/run.mjs [--shots]
+//
+// --shots also seeds a month of data and saves screenshots to tests/e2e/shots.
+import assert from 'node:assert/strict';
+import { mkdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { startFakeSupabase } from '../fake-supabase/server.mjs';
+import { serveDist } from './serve.mjs';
+
+const { chromium, devices } = createRequire(import.meta.url)('playwright');
+const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const SHOTS = process.argv.includes('--shots');
+const HERE = { latitude: 53.7997, longitude: -1.5492 }; // a street in Leeds
+
+// what the OpenStreetMap server "finds" near HERE
+const OSM = {
+  elements: [
+    { type: 'node', id: 1001, lat: 53.79985, lon: -1.54915, tags: { amenity: 'pub', name: 'The Crown', 'addr:street': 'Briggate', 'addr:city': 'Leeds' } },
+    { type: 'node', id: 1002, lat: 53.8007, lon: -1.5492, tags: { amenity: 'bar', name: 'North Bar' } },
+    { type: 'way', id: 2001, center: { lat: 53.7993, lon: -1.5486 }, tags: { shop: 'alcohol', name: 'Bottle Shop' } },
+    { type: 'node', id: 1003, lat: 53.7999, lon: -1.5501, tags: { amenity: 'restaurant', name: 'Pizza Place' } },
+  ],
+};
+
+let failures = 0;
+async function step(name, fn) {
+  const t = Date.now();
+  try {
+    await fn();
+    console.log(`  ✓ ${name} (${Date.now() - t} ms)`);
+  } catch (e) {
+    failures++;
+    console.log(`  ✗ ${name}\n    ${String(e?.stack ?? e).split('\n').slice(0, 6).join('\n    ')}`);
+  }
+}
+
+const fake = await startFakeSupabase({ port: 54331 });
+const site = await serveDist({ dir: join(root, 'dist'), port: 4174, config: { supabaseUrl: fake.url, supabaseAnonKey: fake.anonKey } });
+const browser = await chromium.launch();
+const phone = devices['Pixel 7'];
+
+async function newPhone() {
+  const context = await browser.newContext({
+    ...phone,
+    deviceScaleFactor: SHOTS ? 2 : 1,
+    geolocation: { ...HERE, accuracy: 20 },
+    permissions: ['geolocation'],
+    serviceWorkers: 'block',
+    timezoneId: 'Europe/London',
+    locale: 'en-GB',
+  });
+  await context.route(/overpass/, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(OSM) }));
+  const page = await context.newPage();
+  page.on('pageerror', (e) => console.log('    [page error]', e.message));
+  page.on('console', (m) => m.type() === 'error' && !/Failed to load resource|ERR_INTERNET_DISCONNECTED|net::ERR/.test(m.text()) && console.log('    [console]', m.text()));
+  return { context, page };
+}
+
+let photoSeq = 0;
+async function makeJpeg(page, hue = 35) {
+  return page.evaluate(async (h) => {
+    const c = document.createElement('canvas');
+    c.width = 1200;
+    c.height = 1600;
+    const g = c.getContext('2d');
+    const grad = g.createLinearGradient(0, 0, 0, 1600);
+    grad.addColorStop(0, `hsl(${h} 30% 92%)`);
+    grad.addColorStop(0.25, `hsl(${h} 85% 55%)`);
+    grad.addColorStop(1, `hsl(${h} 90% 30%)`);
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 1200, 1600);
+    g.fillStyle = 'rgba(255,255,255,.9)';
+    g.beginPath();
+    g.ellipse(600, 380, 420, 120, 0, 0, Math.PI * 2);
+    g.fill();
+    const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.9));
+    return Array.from(new Uint8Array(await blob.arrayBuffer()));
+  }, hue);
+}
+
+async function photo(page, hue) {
+  const bytes = await makeJpeg(page, hue);
+  await page.locator('input[type=file][capture]').setInputFiles({ name: `beer-${++photoSeq}.jpg`, mimeType: 'image/jpeg', buffer: Buffer.from(bytes) });
+  await page.getByRole('img', { name: 'Your beer' }).waitFor();
+}
+
+async function joinGroup(page, name, email) {
+  await page.goto(site.url);
+  await page.getByRole('button', { name: 'Join the group' }).click();
+  await page.getByLabel('Invite code').fill(fake.inviteCode);
+  await page.getByLabel('Your name').fill(name);
+  await page.getByLabel('Email').fill(email);
+  await page.getByLabel('Password').fill('correct-horse-9');
+  await page.getByRole('button', { name: 'Join', exact: true }).click();
+}
+
+async function openLog(page) {
+  await page.getByRole('link', { name: 'Log a beer' }).click();
+  await page.getByRole('heading', { name: 'Log a beer' }).waitFor();
+}
+
+async function pickRating(page, n) {
+  await page.getByRole('group', { name: 'Rating out of 10' }).getByRole('button', { name: String(n), exact: true }).click();
+}
+
+async function addNewBeer(page, { name, brewery, style, abv }) {
+  await page.getByLabel('Search beers').fill(name);
+  await page.getByRole('button', { name: new RegExp(`Add .${name}. as a new beer`) }).click();
+  await page.getByLabel('Brewery').fill(brewery);
+  if (style) await page.getByLabel('Style').selectOption(style);
+  if (abv) await page.getByLabel('ABV %').fill(String(abv));
+}
+
+async function expectToast(page, re) {
+  await page.locator('.toast', { hasText: re }).first().waitFor({ timeout: 10_000 });
+}
+
+async function q(sql, params = []) {
+  return (await fake.pool.query(sql, params)).rows;
+}
+
+/** Polls the database until the query returns `expected` (uploads are asynchronous). */
+async function eventually(sql, expected, timeout = 15_000) {
+  const until = Date.now() + timeout;
+  let last;
+  while (Date.now() < until) {
+    last = await q(sql);
+    try {
+      assert.deepEqual(last, expected);
+      return;
+    } catch {
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  }
+  assert.deepEqual(last, expected);
+}
+
+/** In-app navigation (works offline, unlike page.goto with no service worker). */
+async function nav(page, hash) {
+  await page.evaluate((h) => (location.hash = h), hash);
+}
+
+const noPending = (page) => page.waitForFunction(() => !document.body.innerText.includes('waiting to upload'), null, { timeout: 15_000 });
+
+console.log(`Fake Supabase ${fake.url}, app ${site.url}`);
+const A = await newPhone();
+const B = await newPhone();
+
+await step('a new member joins with the invite code', async () => {
+  await joinGroup(A.page, 'Jamie', 'jamie@example.com');
+  await A.page.getByText('Practice run').first().waitFor();
+  const rows = await q(`select display_name, colour_slot from public.profiles`);
+  assert.deepEqual(rows, [{ display_name: 'Jamie', colour_slot: 1 }]);
+});
+
+await step('a wrong invite code is refused before an account is made', async () => {
+  const { context, page } = await newPhone();
+  await page.goto(site.url);
+  await page.getByRole('button', { name: 'Join the group' }).click();
+  await page.getByLabel('Invite code').fill('free-beer');
+  await page.getByLabel('Your name').fill('Stranger');
+  await page.getByLabel('Email').fill('stranger@example.com');
+  await page.getByLabel('Password').fill('whatever-123');
+  await page.getByRole('button', { name: 'Join', exact: true }).click();
+  await page.getByText('That invite code is wrong.').waitFor();
+  assert.equal((await q(`select count(*)::int n from auth.users where email = 'stranger@example.com'`))[0].n, 0);
+  await context.close();
+});
+
+await step('log a new beer with a photo; the pub is found from GPS', async () => {
+  await openLog(A.page);
+  await photo(A.page, 35);
+  await addNewBeer(A.page, { name: 'Table Beer', brewery: 'The Kernel', style: 'Pale Ale', abv: 3.0 });
+  await A.page.getByRole('button', { name: 'Use this beer' }).click();
+  await A.page.getByText('New for the group: practice #1').waitFor();
+  await pickRating(A.page, 8);
+  await A.page.getByRole('button', { name: /The Crown/ }).waitFor();
+  await A.page.getByText('Picked from your location').waitFor();
+  await A.page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expectToast(A.page, /Practice beer #1 logged/);
+  await eventually(
+    `select b.name, b.brewery, b.abv::float, v.name venue, v.osm_id, l.rating, l.volume_ml, l.photo_path is not null has_photo, l.lat is not null has_pos
+     from public.logs l join public.beers b on b.id = l.beer_id left join public.venues v on v.id = l.venue_id`,
+    [{ name: 'Table Beer', brewery: 'The Kernel', abv: 3, venue: 'The Crown', osm_id: '1001', rating: 8, volume_ml: 568, has_photo: true, has_pos: true }],
+  );
+  assert.equal(fake.stats.uploads, 2, 'photo + thumbnail uploaded');
+});
+
+await step('the feed shows the log with its photo from storage', async () => {
+  await A.page.getByRole('link', { name: /Table Beer/ }).first().waitFor();
+  await A.page.waitForFunction(() => [...document.querySelectorAll('.thumb img')].some((i) => i.complete && i.naturalWidth > 0), null, { timeout: 10_000 });
+  assert.ok(fake.stats.downloads >= 1);
+});
+
+await step('a second member logs the same beer: new for them, not for the group', async () => {
+  await joinGroup(B.page, 'Sam', 'sam@example.com');
+  await B.page.getByText('Practice run').first().waitFor();
+  await openLog(B.page);
+  await photo(B.page, 20);
+  await B.page.getByLabel('Search beers').fill('kernel table');
+  await B.page.getByRole('button', { name: /Table Beer.*Group has it/ }).click();
+  await B.page.getByText('New for you (the group already has it)').waitFor();
+  await pickRating(B.page, 6);
+  await B.page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expectToast(B.page, /New for you/);
+  await eventually(`select count(distinct beer_id)::int beers, count(*)::int logs from public.logs`, [{ beers: 1, logs: 2 }]);
+});
+
+await step('a log with no photo is saved but flagged as not counting', async () => {
+  await openLog(B.page);
+  await addNewBeer(B.page, { name: 'Yorkshire Stingo', brewery: 'Samuel Smith', style: 'Old Ale', abv: 8 });
+  await B.page.getByRole('button', { name: 'Use this beer' }).click();
+  await B.page.getByText('Won’t count: no photo').waitFor();
+  await pickRating(B.page, 9);
+  await B.page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expectToast(B.page, /won’t count \(no photo\)/);
+  await eventually(`select count(*)::int n from public.logs where photo_path is null`, [{ n: 1 }]);
+});
+
+await step('logging with no signal queues the log and uploads it later', async () => {
+  await A.page.goto(`${site.url}/#/`);
+  await A.page.getByText('Practice run').first().waitFor();
+  await A.context.setOffline(true);
+  await openLog(A.page);
+  await photo(A.page, 50);
+  await addNewBeer(A.page, { name: 'Faith', brewery: 'Northern Monk', style: 'Hazy IPA', abv: 5.4 });
+  await A.page.getByRole('button', { name: 'Use this beer' }).click();
+  await pickRating(A.page, 7);
+  // no map server, but the pub from the last log (and its saved location) is offered
+  await A.page.getByRole('button', { name: /The Crown/ }).waitFor();
+  await A.page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expectToast(A.page, /upload when you have signal/);
+  await A.page.getByText('1 log waiting to upload').waitFor();
+  await A.page.getByRole('link', { name: /Faith/ }).first().waitFor();
+  assert.equal((await q(`select count(*)::int n from public.beers where name = 'Faith'`))[0].n, 0);
+  await A.context.setOffline(false);
+  await noPending(A.page);
+  await eventually(
+    `select v.name from public.logs l join public.beers b on b.id = l.beer_id join public.venues v on v.id = l.venue_id where b.name = 'Faith'`,
+    [{ name: 'The Crown' }],
+  );
+});
+
+await step('edit a log: new rating and a price', async () => {
+  await A.page.getByRole('link', { name: /Faith/ }).first().click();
+  await A.page.getByRole('link', { name: 'Edit' }).first().click();
+  await A.page.getByRole('heading', { name: 'Edit log' }).waitFor();
+  await pickRating(A.page, 9);
+  await A.page.getByText('Time, price and notes').click();
+  await A.page.getByLabel('Price (optional)').fill('5.40');
+  await A.page.getByRole('button', { name: 'Save changes' }).click();
+  await expectToast(A.page, /Saved/);
+  await eventually(`select l.rating, l.price_pence from public.logs l join public.beers b on b.id = l.beer_id where b.name = 'Faith'`, [
+    { rating: 9, price_pence: 540 },
+  ]);
+});
+
+await step('an edit made offline is kept and sent later', async () => {
+  await A.page.goto(`${site.url}/#/`);
+  await A.page.getByRole('link', { name: /Faith/ }).first().waitFor();
+  await A.context.setOffline(true);
+  await A.page.getByRole('link', { name: /Faith/ }).first().click();
+  await A.page.getByRole('link', { name: 'Edit' }).first().click();
+  await pickRating(A.page, 4);
+  await A.page.getByRole('button', { name: 'Save changes' }).click();
+  await expectToast(A.page, /upload when you have signal/);
+  await A.page.getByRole('button', { name: 'It’s a duplicate' }).waitFor(); // back on the beer page
+  await nav(A.page, '#/');
+  await A.page.getByText('1 log waiting to upload').waitFor();
+  await A.context.setOffline(false);
+  await noPending(A.page);
+  await eventually(`select l.rating from public.logs l join public.beers b on b.id = l.beer_id where b.name = 'Faith'`, [{ rating: 4 }]);
+});
+
+await step('a near-duplicate is caught, and duplicates can be merged', async () => {
+  await A.page.goto(`${site.url}/#/`);
+  await openLog(A.page);
+  await A.page.getByLabel('Search beers').fill('Tabel Beer');
+  await A.page.getByRole('button', { name: /Add .Tabel Beer. as a new beer/ }).click();
+  await A.page.getByLabel('Brewery').fill('Kernel Brewery');
+  await A.page.getByText('Is it one of these?').waitFor();
+  await A.page.getByRole('button', { name: 'No, it’s a different beer' }).click();
+  await pickRating(A.page, 7);
+  await photo(A.page, 30);
+  await A.page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expectToast(A.page, /Logged|logged/);
+  await noPending(A.page);
+  await eventually(`select count(*)::int n from public.beers where name = 'Tabel Beer'`, [{ n: 1 }]);
+  await A.page.getByRole('link', { name: /Tabel Beer/ }).first().click();
+  await A.page.getByRole('button', { name: 'It’s a duplicate' }).click();
+  await A.page.getByPlaceholder('Search…').fill('table beer');
+  await A.page.getByRole('button', { name: /^Table Beer/ }).click();
+  await A.page.getByRole('button', { name: 'Merge', exact: true }).click();
+  await A.page.getByRole('heading', { name: 'Table Beer' }).first().waitFor();
+  await eventually(
+    `select (select count(*)::int from public.logs l join public.beers b on b.id = l.beer_id where b.name = 'Table Beer') table_logs,
+            (select merged_into is not null from public.beers where name = 'Tabel Beer') merged`,
+    [{ table_logs: 3, merged: true }],
+  );
+});
+
+await step('rules can be changed before the start, by anyone', async () => {
+  await B.page.goto(`${site.url}/#/me`);
+  await B.page.getByLabel('Cider and perry count').uncheck();
+  await B.page.getByRole('button', { name: 'Save rules' }).click();
+  await expectToast(B.page, /Rules saved/);
+  await eventually(`select count_cider from public.settings`, [{ count_cider: false }]);
+  await B.page.getByLabel('Cider and perry count').check();
+  await B.page.getByRole('button', { name: 'Save rules' }).click();
+  await eventually(`select count_cider from public.settings`, [{ count_cider: true }]);
+});
+
+await step('the third member joins; a fourth is turned away', async () => {
+  const C = await newPhone();
+  await joinGroup(C.page, 'Alex', 'alex@example.com');
+  await C.page.getByText('Practice run').first().waitFor();
+  const D = await newPhone();
+  await joinGroup(D.page, 'Extra', 'extra@example.com');
+  await D.page.getByText(/The group is full/).waitFor();
+  assert.equal((await q(`select count(*)::int n from public.profiles`))[0].n, 3);
+  await C.context.close();
+  await D.context.close();
+});
+
+await step('stats render, with a table view for each chart', async () => {
+  await A.page.goto(`${site.url}/#/stats`);
+  await A.page.getByRole('button', { name: 'Practice run' }).click();
+  await A.page.getByRole('heading', { name: 'Different beers, practice run' }).waitFor();
+  await A.page.getByRole('heading', { name: 'Drinks by day of the week' }).waitFor();
+  const toggles = await A.page.getByRole('button', { name: 'Show table' }).count();
+  assert.ok(toggles >= 8, `expected table toggles, got ${toggles}`);
+  await A.page.getByRole('button', { name: 'Show table' }).nth(1).click();
+  await A.page.locator('table.data').nth(1).waitFor();
+});
+
+await step('a member can only edit their own logs', async () => {
+  const theirs = (await q(`select l.id from public.logs l join public.profiles p on p.id = l.user_id where p.display_name = 'Sam' limit 1`))[0].id;
+  await A.page.goto(`${site.url}/#/edit/${theirs}`);
+  await A.page.getByText('You can only change your own logs.').waitFor();
+});
+
+if (SHOTS) await screenshots();
+
+await browser.close();
+await site.close();
+await fake.close();
+console.log(failures ? `\n${failures} failed` : '\nAll passed');
+process.exit(failures ? 1 : 0);
+
+// ------------------------------------------------------------------ screenshots
+
+async function screenshots() {
+  const out = join(root, 'tests', 'e2e', 'shots');
+  mkdirSync(out, { recursive: true });
+  await seedMonth();
+  for (const [name, theme] of [
+    ['light', 'light'],
+    ['dark', 'dark'],
+  ]) {
+    await A.page.evaluate((t) => localStorage.setItem('beer1000-theme', t), theme);
+    await A.page.goto(`${site.url}/#/`);
+    await A.page.reload();
+    await A.page.waitForFunction(() => [...document.querySelectorAll('.thumb img')].filter((i) => i.complete && i.naturalWidth).length >= 3, null, { timeout: 15_000 });
+    await A.page.screenshot({ path: join(out, `home-${name}.png`) });
+    await A.page.goto(`${site.url}/#/stats`);
+    await A.page.getByRole('heading', { name: 'Different beers vs target' }).waitFor();
+    await A.page.waitForTimeout(300);
+    await A.page.screenshot({ path: join(out, `stats-${name}.png`), fullPage: true });
+  }
+  await A.page.evaluate(() => localStorage.setItem('beer1000-theme', 'light'));
+  await A.page.goto(`${site.url}/#/log`);
+  await A.page.reload();
+  await photo(A.page, 28);
+  await A.page.getByLabel('Search beers').fill('stingo');
+  await A.page.getByRole('button', { name: /Yorkshire Stingo/ }).click();
+  await pickRating(A.page, 9);
+  await A.page.getByRole('button', { name: /The Crown/ }).waitFor();
+  await A.page.screenshot({ path: join(out, 'log-light.png'), fullPage: true });
+  console.log(`  screenshots in ${out}`);
+}
+
+/** A month of believable logs for three people, so the charts have something to show. */
+async function seedMonth() {
+  const people = await q(`select id, display_name from public.profiles order by colour_slot`);
+  const crown = (await q(`select id from public.venues where name = 'The Crown'`))[0].id;
+  const venues = [crown];
+  for (const [name, kind, lat, lng] of [
+    ['North Bar', 'bar', 53.8007, -1.5492],
+    ['Whitelocks', 'pub', 53.7975, -1.5428],
+    ['Northern Monk Refectory', 'brewery', 53.7924, -1.5545],
+    ['The Grove', 'pub', 53.7926, -1.5491],
+  ]) {
+    venues.push((await q(`insert into public.venues (name, kind, lat, lng) values ($1, $2, $3, $4) returning id`, [name, kind, lat, lng]))[0].id);
+  }
+  const home = (await q(`insert into public.venues (name, kind, created_by) values ('Home', 'home', $1) returning id`, [people[0].id]))[0].id;
+  // a few real photos, reused
+  const paths = [];
+  for (let i = 0; i < 6; i++) {
+    const bytes = Buffer.from(await makeJpeg(A.page, [35, 20, 48, 12, 0, 28][i]));
+    const p = `${people[0].id}/seed-${i}.jpg`;
+    fake.files.set(`photos/${p}`, { body: bytes, type: 'image/jpeg' });
+    await q(`insert into storage.objects (bucket_id, name, owner) values ('photos', $1, $2)`, [p, people[0].id]);
+    paths.push(p);
+  }
+  const breweries = ['Kirkstall', 'Northern Monk', 'Vocation', 'Thornbridge', 'Wylam', 'Cloudwater', 'Timothy Taylor', 'Saltaire', 'Magic Rock', 'Buxton', 'Verdant', 'Track', 'Siren', 'Burning Sky', 'Polly’s'];
+  const styles = ['Pale Ale', 'IPA', 'Best Bitter', 'Stout', 'Hazy IPA', 'Pilsner', 'Porter', 'Golden Ale', 'Sour', 'Double IPA', 'Mild', 'Saison'];
+  const words = ['Hop', 'Moon', 'Mill', 'Dark', 'Citra', 'Gold', 'Stone', 'River', 'Black', 'Haze', 'Wild', 'Fog', 'Iron', 'Sun', 'Velvet'];
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const pick = (xs) => xs[Math.floor(rnd() * xs.length)];
+  const beers = [];
+  for (let i = 0; i < 70; i++) {
+    const style = pick(styles);
+    const abv = Math.round((style.includes('Double') ? 8 : style === 'Mild' ? 3.4 : 3.8 + rnd() * 3) * 10) / 10;
+    const r = await q(`insert into public.beers (name, brewery, style, abv) values ($1, $2, $3, $4) on conflict do nothing returning id`, [
+      `${pick(words)} ${pick(words)} ${i}`,
+      pick(breweries),
+      style,
+      abv,
+    ]);
+    if (r[0]) beers.push(r[0].id);
+  }
+  // challenge started 1 Nov 2026 for these pictures
+  await q(`update public.settings set starts_at = '2026-11-01T00:00:00Z', ends_at = '2027-11-01T00:00:00Z'`);
+  const start = Date.parse('2026-11-01T00:00:00Z');
+  const now = Date.now();
+  for (let d = 0; start + d * 86_400_000 < now; d++) {
+    const day = new Date(start + d * 86_400_000);
+    const dow = (day.getUTCDay() + 6) % 7;
+    const sessions = dow >= 4 ? 2 : rnd() < 0.35 ? 1 : 0;
+    for (let s = 0; s < sessions; s++) {
+      const who = people.filter(() => rnd() < 0.7);
+      const venue = pick(venues);
+      const hour = dow >= 5 ? 13 + Math.floor(rnd() * 9) : 18 + Math.floor(rnd() * 4);
+      for (const p of who) {
+        const n = 1 + Math.floor(rnd() * 3);
+        for (let k = 0; k < n; k++) {
+          const at = new Date(day.getTime() + (hour + k) * 3_600_000 + Math.floor(rnd() * 50) * 60_000);
+          if (at.getTime() > now) continue;
+          const useHome = rnd() < 0.08 && p.id === people[0].id;
+          await q(
+            `insert into public.logs (id, user_id, beer_id, venue_id, drunk_at, rating, volume_ml, serve, price_pence, photo_path, thumb_path)
+             values (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $9)`,
+            [
+              p.id,
+              rnd() < 0.8 ? pick(beers) : beers[Math.floor(rnd() * 8)],
+              useHome ? home : venue,
+              at.toISOString(),
+              Math.max(1, Math.min(10, Math.round(5 + rnd() * 4 + (rnd() < 0.15 ? -3 : 0)))),
+              pick([568, 568, 568, 284, 189, 330, 440]),
+              pick(['cask', 'keg', 'keg', 'can']),
+              rnd() < 0.6 ? 400 + Math.floor(rnd() * 350) : null,
+              rnd() < 0.93 ? pick(paths) : null,
+            ],
+          );
+        }
+      }
+    }
+  }
+}

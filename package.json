@@ -1,0 +1,42 @@
+{
+  "name": "beer-1000",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Log beers with friends and chase 1000 unique beers in a year.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run tests/unit",
+    "test:db": "vitest run tests/db",
+    "e2e": "vite build && node tests/e2e/run.mjs",
+    "db:start": "bash scripts/test-postgres.sh",
+    "fake-backend": "node tests/fake-supabase/server.mjs",
+    "setup:supabase": "node scripts/setup-supabase.mjs",
+    "icons": "node scripts/make-icons.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.120.0",
+    "idb": "^8.0.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "fake-indexeddb": "^6.2.9",
+    "pg": "^8.23.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vite-plugin-pwa": "^2.0.0",
+    "vitest": "^5.1.2"
+  }
+}

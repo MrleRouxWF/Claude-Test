@@ -1,0 +1,9 @@
+# Cloudflare Pages / Netlify headers
+/sw.js
+  Cache-Control: no-cache
+/app-config.json
+  Cache-Control: no-cache
+/*
+  X-Robots-Tag: noindex, nofollow
+  Referrer-Policy: same-origin
+  X-Content-Type-Options: nosniff

@@ -1,0 +1,6 @@
+# Netlify build settings. A static build: no functions and no redirects (the app
+# uses hash routing). public/_headers sets caching and stops search indexing;
+# .node-version picks Node 22.
+[build]
+  command = "npm run build"
+  publish = "dist"

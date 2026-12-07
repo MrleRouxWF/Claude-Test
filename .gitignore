@@ -1,0 +1,24 @@
+# dependencies and build output
+node_modules/
+dist/
+dev-dist/
+*.tsbuildinfo
+
+# test output
+tests/e2e/shots/
+coverage/
+
+# local config for the fake backend (written by npm run fake-backend)
+public/app-config.local.json
+
+# local secrets (never commit tokens or the invite code)
+.env
+.env.*
+!.env.example
+
+# editor and OS clutter
+.DS_Store
+Thumbs.db
+*.log
+.vscode/
+.idea/
