@@ -509,7 +509,7 @@ function funFacts(x: {
   const loyal = [...counts.values()].sort((a, b) => b.n - a.n)[0];
   if (loyal && loyal.n > 1) facts.push({ label: 'Most drunk beer', value: loyal.e.beer.name, detail: `${loyal.n} times` });
 
-  if (x.venues[0]) facts.push({ label: 'Second home', value: x.venues[0].venue.name, detail: `${x.venues[0].drinks} drinks` });
+  if (x.venues[0]) facts.push({ label: 'Second home', value: x.venues[0].venue.name, detail: `${x.venues[0].drinks} ${x.venues[0].drinks === 1 ? 'drink' : 'drinks'}` });
 
   const daytime = x.enriched
     .filter((e) => e.hour >= 4)

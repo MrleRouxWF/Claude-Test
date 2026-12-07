@@ -112,6 +112,7 @@ export function PlaceRow({ choice, auto, distance, loc, osm, nearby, onOpen }: R
   } else if (loc === 'finding' || osm === 'loading') sub = 'Finding where you are…';
   else if (loc === 'denied') sub = 'Location is off: pick the place yourself';
   else if (loc === 'error') sub = 'Couldn’t get your location';
+  else if (osm === 'error') sub = 'Nearby places didn’t load: tap to pick';
   else if (nearby && nearby > 1) sub = 'A few places are this close: tap to pick yours';
   else sub = 'Tap to choose';
   return (
@@ -136,12 +137,14 @@ interface SheetProps {
   venues: Venue[];
   loc: LocState;
   osm: OsmState;
+  /** why the map lookup failed, one reason per service */
+  osmWhy?: string | null;
   onRetry: () => void;
   onPick: (p: PlaceChoice) => void;
   onClose: () => void;
 }
 
-export function PlaceSheet({ value, candidates, venues, loc, osm, onRetry, onPick, onClose }: SheetProps) {
+export function PlaceSheet({ value, candidates, venues, loc, osm, osmWhy, onRetry, onPick, onClose }: SheetProps) {
   const [custom, setCustom] = useState(false);
   const [name, setName] = useState('');
   const [kind, setKind] = useState<VenueKind>('pub');
@@ -171,7 +174,12 @@ export function PlaceSheet({ value, candidates, venues, loc, osm, onRetry, onPic
         )}
         {osm === 'error' && (
           <Banner kind="warn">
-            <div>Couldn’t load nearby places from the map (no signal?). Places your group has used still show.</div>
+            <div>Couldn’t load nearby places: no signal, or the free map services are busy. Places your group has used still show.</div>
+            {osmWhy && (
+              <div className="small" style={{ marginTop: 6, overflowWrap: 'anywhere' }}>
+                {osmWhy}
+              </div>
+            )}
             <button className="btn small" style={{ marginTop: 8 }} onClick={onRetry}>
               Try again
             </button>

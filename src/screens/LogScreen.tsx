@@ -24,7 +24,7 @@ import { fromLocalInputValue, toLocalInputValue } from '../lib/time';
 import type { Beer, BeerRef, Log, Serve } from '../lib/types';
 import { uuid } from '../lib/uuid';
 import { parsePrice } from '../lib/parse';
-import { fetchOsmPlaces, getPosition, haversine, rankCandidates, type OsmPlace, type Position } from '../lib/venues';
+import { fetchOsmPlaces, getPosition, haversine, NoPlacesError, rankCandidates, type OsmPlace, type Position } from '../lib/venues';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -137,6 +137,7 @@ export function LogScreen({ editId }: { editId?: string }) {
   const [loc, setLoc] = useState<LocState>(editId ? 'off' : 'finding');
   const [osmState, setOsmState] = useState<OsmState>('idle');
   const [osm, setOsm] = useState<OsmPlace[]>([]);
+  const [osmWhy, setOsmWhy] = useState<string | null>(null);
   const [placeTouched, setPlaceTouched] = useState(!!editId);
   const [auto, setAuto] = useState(false);
   const [placeOpen, setPlaceOpen] = useState(false);
@@ -160,8 +161,11 @@ export function LogScreen({ editId }: { editId?: string }) {
         setOsm(places);
         setOsmState('ok');
       }
-    } catch {
-      if (!ctrl.signal.aborted) setOsmState('error');
+    } catch (e) {
+      if (!ctrl.signal.aborted) {
+        setOsmWhy(e instanceof NoPlacesError ? e.reasons.join(' · ') : null);
+        setOsmState('error');
+      }
     }
   }
 
@@ -548,6 +552,7 @@ export function LogScreen({ editId }: { editId?: string }) {
           venues={Object.values(view.venues)}
           loc={loc}
           osm={osmState}
+          osmWhy={osmWhy}
           onRetry={() => {
             if (pos) void loadOsm(pos);
             else {

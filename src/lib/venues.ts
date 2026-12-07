@@ -3,11 +3,6 @@
 // guesses: it ranks candidates and pre-selects the best one for a one-tap fix.
 import type { Log, Venue, VenueKind } from './types';
 
-export const OVERPASS_ENDPOINTS = [
-  'https://overpass-api.de/api/interpreter',
-  'https://overpass.private.coffee/api/interpreter',
-];
-
 export interface Position {
   lat: number;
   lng: number;
@@ -48,9 +43,13 @@ export function haversine(aLat: number, aLng: number, bLat: number, bLng: number
   return 2 * R * Math.asin(Math.sqrt(h));
 }
 
+// The position sent to the map services is rounded to 4 decimal places
+// (about 10 m): plenty for a search at least 250 m wide.
 export function overpassQuery(lat: number, lng: number, radius: number): string {
-  const a = `(around:${Math.round(radius)},${lat.toFixed(6)},${lng.toFixed(6)})`;
-  return `[out:json][timeout:10];
+  const a = `(around:${Math.round(radius)},${lat.toFixed(4)},${lng.toFixed(4)})`;
+  // A small declared timeout and memory size make a busy server likelier to
+  // take the query (it turns away queries it can't fit in).
+  return `[out:json][timeout:10][maxsize:67108864];
 (
   nwr${a}["amenity"~"^(pub|bar|biergarten|nightclub|restaurant|social_club|events_venue)$"]["name"];
   nwr${a}["craft"="brewery"]["name"];
@@ -90,7 +89,12 @@ interface OverpassElement {
   tags?: Record<string, string>;
 }
 
-export function parseOverpass(json: { elements?: OverpassElement[] }): OsmPlace[] {
+interface OverpassAnswer {
+  elements?: OverpassElement[];
+  remark?: string;
+}
+
+export function parseOverpass(json: OverpassAnswer): OsmPlace[] {
   const out: OsmPlace[] = [];
   for (const el of json.elements ?? []) {
     const lat = el.lat ?? el.center?.lat;
@@ -110,25 +114,214 @@ export function parseOverpass(json: { elements?: OverpassElement[] }): OsmPlace[
   return out;
 }
 
-export async function fetchOsmPlaces(pos: Position, signal?: AbortSignal): Promise<OsmPlace[]> {
-  const radius = Math.min(Math.max(250, pos.accuracy + 100), 800);
-  const body = new URLSearchParams({ data: overpassQuery(pos.lat, pos.lng, radius) });
-  let lastError: unknown;
-  for (const url of OVERPASS_ENDPOINTS) {
-    try {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 9000);
-      signal?.addEventListener('abort', () => ctrl.abort());
-      const res = await fetch(url, { method: 'POST', body, signal: ctrl.signal });
-      clearTimeout(timer);
-      if (!res.ok) throw new Error(`Overpass ${res.status}`);
-      return parseOverpass(await res.json());
-    } catch (e) {
-      if (signal?.aborted) throw e;
-      lastError = e;
+// ---------------------------------------------------------------- photon
+
+/** A source that answered, but not usefully. The message is for people. */
+class SourceFailure extends Error {}
+
+// Photon (komoot's search over OpenStreetMap) files each place under one main
+// tag. These are the ones the Overpass query asks for.
+const PHOTON_KINDS: Record<string, VenueKind> = {
+  'amenity:pub': 'pub',
+  'amenity:bar': 'bar',
+  'amenity:biergarten': 'bar',
+  'craft:brewery': 'brewery',
+  'amenity:nightclub': 'club',
+  'amenity:social_club': 'club',
+  'amenity:restaurant': 'restaurant',
+  'shop:alcohol': 'shop',
+  'shop:beverages': 'shop',
+  'shop:wine': 'shop',
+  'tourism:hotel': 'hotel',
+};
+const PHOTON_TYPES: Record<string, OsmPlace['osm_type']> = { N: 'node', W: 'way', R: 'relation' };
+
+export function photonUrl(base: string, lat: number, lng: number, radius: number): string {
+  const q = new URLSearchParams({ lat: lat.toFixed(4), lon: lng.toFixed(4), radius: (radius / 1000).toFixed(2), limit: '40' });
+  for (const tag of Object.keys(PHOTON_KINDS)) q.append('osm_tag', tag);
+  return `${base}?${q}`;
+}
+
+interface PhotonFeature {
+  geometry?: { coordinates?: number[] };
+  properties?: {
+    osm_type?: string;
+    osm_id?: number;
+    osm_key?: string;
+    osm_value?: string;
+    name?: string;
+    housenumber?: string;
+    street?: string;
+    city?: string;
+    locality?: string;
+    district?: string;
+  };
+}
+
+/** Photon results as places, with the same OpenStreetMap ids Overpass gives. */
+export function parsePhoton(json: unknown): OsmPlace[] {
+  const features = (json as { features?: unknown } | null)?.features;
+  if (!Array.isArray(features)) throw new SourceFailure('unexpected answer');
+  const out: OsmPlace[] = [];
+  let otherKinds = 0;
+  for (const f of features as (PhotonFeature | null)[]) {
+    const p = f?.properties ?? {};
+    const kind = PHOTON_KINDS[`${p.osm_key}:${p.osm_value}`];
+    if (!kind) {
+      otherKinds++;
+      continue;
     }
+    const [lng, lat] = f?.geometry?.coordinates ?? [];
+    const osmType = PHOTON_TYPES[p.osm_type ?? ''];
+    const name = p.name?.trim();
+    if (!osmType || typeof p.osm_id !== 'number' || typeof lat !== 'number' || typeof lng !== 'number' || !name) continue;
+    const street = [p.housenumber, p.street].filter(Boolean).join(' ');
+    const address = [street, p.city || p.locality || p.district].filter(Boolean).join(', ') || null;
+    out.push({ osm_type: osmType, osm_id: p.osm_id, name, kind, lat, lng, address });
   }
-  throw lastError ?? new Error('No map server answered');
+  // nothing but other kinds of place: the server ignored the filter
+  if (otherKinds > 0 && !out.length) throw new SourceFailure('unexpected answer');
+  return out;
+}
+
+// ---------------------------------------------------------------- sources
+
+// Nearby places come from OpenStreetMap through free public services, none of
+// which needs a key. They are often overloaded (in late 2026 the main Overpass
+// server failed most requests for weeks), so the app never relies on one: see
+// fetchOsmPlaces.
+export interface PlaceSource {
+  /** shown with the reason when every source fails */
+  name: string;
+  /** how long to wait for this source before giving up on it */
+  timeoutMs: number;
+  load(pos: Position, radius: number, signal: AbortSignal): Promise<OsmPlace[]>;
+}
+
+async function getJson(url: string, init: RequestInit & { signal: AbortSignal }): Promise<unknown> {
+  let res: Response;
+  try {
+    res = await fetch(url, init);
+  } catch (e) {
+    if (init.signal.aborted) throw e;
+    throw new SourceFailure('couldn’t connect');
+  }
+  if (!res.ok) throw new SourceFailure(res.status === 429 ? 'busy (429)' : `error ${res.status}`);
+  try {
+    return await res.json();
+  } catch (e) {
+    if (init.signal.aborted) throw e;
+    throw new SourceFailure('unreadable answer');
+  }
+}
+
+export function overpassSource(name: string, url: string): PlaceSource {
+  return {
+    name,
+    timeoutMs: 12_000,
+    async load(pos, radius, signal) {
+      const body = new URLSearchParams({ data: overpassQuery(pos.lat, pos.lng, radius) });
+      const json = ((await getJson(url, { method: 'POST', body, signal })) ?? {}) as OverpassAnswer;
+      // A query that runs out of time or memory still answers 200, with a
+      // remark and no (or only some) places: that isn't "nothing nearby".
+      if (/runtime error/i.test(String(json.remark ?? ''))) throw new SourceFailure('gave up (busy)');
+      return parseOverpass(json);
+    },
+  };
+}
+
+export function photonSource(name: string, url: string): PlaceSource {
+  return {
+    name,
+    timeoutMs: 8_000,
+    async load(pos, radius, signal) {
+      return parsePhoton(await getJson(photonUrl(url, pos.lat, pos.lng, radius), { signal }));
+    },
+  };
+}
+
+/** In the order they're asked. */
+export const PLACE_SOURCES: PlaceSource[] = [
+  overpassSource('overpass-api.de', 'https://overpass-api.de/api/interpreter'),
+  photonSource('photon.komoot.io', 'https://photon.komoot.io/reverse'),
+  overpassSource('overpass.private.coffee', 'https://overpass.private.coffee/api/interpreter'),
+];
+
+/** Every source failed. `reasons` has one line per source, e.g. "overpass-api.de: error 502". */
+export class NoPlacesError extends Error {
+  constructor(readonly reasons: string[]) {
+    super(`No map service answered (${reasons.join('; ')})`);
+    this.name = 'NoPlacesError';
+  }
+}
+
+/**
+ * Nearby places from whichever source answers first. Sources are asked in
+ * order: the next one starts as soon as one fails, or alongside it once it has
+ * had `hedgeMs` without answering. The first good answer wins and stops the
+ * rest; if none comes, the error says why for each source.
+ */
+export function fetchOsmPlaces(pos: Position, signal?: AbortSignal, sources = PLACE_SOURCES, hedgeMs = 3000): Promise<OsmPlace[]> {
+  const radius = Math.min(Math.max(250, pos.accuracy + 100), 800);
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+    const running = new Set<AbortController>();
+    const reasons: string[] = [];
+    let started = 0;
+    let failed = 0;
+    let settled = false;
+    let hedge: ReturnType<typeof setTimeout> | undefined;
+
+    function settle() {
+      settled = true;
+      clearTimeout(hedge);
+      signal?.removeEventListener('abort', onAbort);
+      for (const c of running) c.abort();
+    }
+    function onAbort() {
+      if (settled) return;
+      settle();
+      reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'));
+    }
+    function startNext() {
+      clearTimeout(hedge);
+      if (settled || started >= sources.length) return;
+      const i = started++;
+      const source = sources[i];
+      const ctrl = new AbortController();
+      running.add(ctrl);
+      const timer = setTimeout(() => ctrl.abort(), source.timeoutMs);
+      const done = () => {
+        clearTimeout(timer);
+        running.delete(ctrl);
+      };
+      source.load(pos, radius, ctrl.signal).then(
+        (places) => {
+          done();
+          if (settled) return;
+          settle();
+          resolve(places);
+        },
+        (e: unknown) => {
+          done();
+          if (settled) return;
+          const why = ctrl.signal.aborted ? 'no answer in time' : e instanceof SourceFailure ? e.message : 'unexpected answer';
+          reasons[i] = `${source.name}: ${why}`;
+          failed++;
+          if (failed === sources.length) {
+            settle();
+            reject(new NoPlacesError(reasons));
+          } else if (failed === started) {
+            startNext(); // nothing else is still trying
+          }
+        },
+      );
+      if (started < sources.length) hedge = setTimeout(startNext, hedgeMs);
+    }
+
+    signal?.addEventListener('abort', onAbort);
+    startNext();
+  });
 }
 
 const KIND_PENALTY: Record<VenueKind, number> = {

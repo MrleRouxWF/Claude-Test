@@ -195,9 +195,11 @@ the first time you log; allow it for pub detection.
   stored privately and shown through links that expire.
 - **Location:** the phone’s GPS position is used to find the pub. A log stores its coordinates so places can be
   shown on a map, **except logs at Home, which store none**.
-- **The one outside service:** to find nearby pubs, the app sends your approximate position to OpenStreetMap’s
-  public [Overpass API](https://wiki.openstreetmap.org/wiki/Overpass_API). Pick places by hand (or Home) if you’d
-  rather it didn’t.
+- **Map lookups:** to find nearby pubs, the app sends your position, rounded to about 10 m, to free OpenStreetMap
+  services: the public [Overpass API](https://wiki.openstreetmap.org/wiki/Overpass_API) and, when that’s slow or
+  down, [Photon](https://photon.komoot.io) (run by komoot) or the [Private.coffee](https://overpass.private.coffee)
+  Overpass server. Pick places by hand (or Home) if you’d rather it didn’t. These services are free and often busy:
+  if none answers, the app says which failed and you pick the place yourself.
 
 ## For developers
 

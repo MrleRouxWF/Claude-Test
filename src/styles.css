@@ -326,8 +326,10 @@ h3 {
 }
 .section-title {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: baseline;
+  gap: 2px 12px;
   margin: 18px 2px 8px;
 }
 .banner {
