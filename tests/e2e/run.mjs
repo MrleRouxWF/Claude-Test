@@ -420,7 +420,7 @@ await step('a pasted festival list is checked, saved and shared', async () => {
   const { page } = A;
   await page.goto(`${site.url}/#/beers`);
   await page.getByRole('link', { name: 'Lists' }).click();
-  await page.getByText('No lists yet').waitFor();
+  await page.getByText('No lists of your own yet').waitFor();
   await page.getByRole('link', { name: 'New list' }).click();
   await page.getByLabel('Name').fill('Leeds Beer Festival');
   await page.getByLabel('The beers').fill(FESTIVAL);
@@ -477,7 +477,7 @@ await step('beers on lists turn up when searching for a beer to log', async () =
   await page.goto(`${site.url}/#/`);
   await openLog(page);
   await page.getByLabel('Search beers').fill('moonsh');
-  await page.getByText('On your lists').waitFor();
+  await page.getByText('On lists', { exact: true }).waitFor();
   if (SHOTS) await page.screenshot({ path: shot('list-search.png'), style: QUIET });
   await page.getByRole('button', { name: /^Moonshine.*Leeds Beer Festival/ }).click();
   await page.getByText('From the list “Leeds Beer Festival”').waitFor();
@@ -513,12 +513,12 @@ await step('a list can be changed and deleted by anyone in the group', async () 
   await page.getByRole('link', { name: 'Edit' }).click();
   await page.getByRole('button', { name: 'Delete list' }).click();
   await page.getByRole('button', { name: 'Delete', exact: true }).click();
-  await page.getByText('No lists yet').waitFor();
+  await page.getByText('No lists of your own yet').waitFor();
   await eventually(`select count(*)::int n from public.beer_lists where deleted_at is null`, [{ n: 0 }]);
   // the first phone hears about it
   await A.page.goto(`${site.url}/#/lists`);
   await A.page.reload();
-  await A.page.getByText('No lists yet').waitFor();
+  await A.page.getByText('No lists of your own yet').waitFor();
 });
 
 await step('before the database update, lists say they aren’t switched on', async () => {
@@ -529,9 +529,56 @@ await step('before the database update, lists say they aren’t switched on', as
     await page.reload();
     await page.getByText('Lists aren’t switched on yet', { exact: false }).waitFor();
     assert.equal(await page.getByRole('link', { name: 'New list' }).count(), 0);
+    // the starter lists need no database
+    await page.getByRole('link', { name: /^Cask classics/ }).click();
+    await page.getByRole('heading', { name: 'Cask classics' }).waitFor();
   } finally {
     await q(`alter function public.get_lists_hidden(timestamptz) rename to get_lists`);
   }
+});
+
+await step('starter lists come with the app: look through one, and log from it', async () => {
+  const { page, context } = A;
+  await page.goto(`${site.url}/#/lists`);
+  await page.reload();
+  const starter = page.getByLabel('Starter lists');
+  await starter.getByRole('link', { name: /^Cask classics.*87 beers/ }).waitFor();
+  assert.equal(await starter.locator('.item').count(), 6);
+  if (SHOTS) await page.screenshot({ path: shot('starter-lists.png'), fullPage: true, style: WHOLE });
+  // readable with no signal: it comes with the app
+  await context.setOffline(true);
+  await starter.getByRole('link', { name: /^Cask classics/ }).click();
+  await page.getByRole('heading', { name: 'Cask classics' }).waitFor();
+  assert.equal(await page.getByRole('link', { name: 'Edit' }).count(), 0, 'starter lists are read-only');
+  await page.getByText('A starter list that comes with the app.', { exact: false }).waitFor();
+  if (SHOTS) await page.screenshot({ path: shot('starter-list.png'), style: QUIET });
+  await context.setOffline(false);
+  await page.getByLabel('Search this list').fill('landlord');
+  await page.getByRole('button', { name: /^Landlord.*Timothy Taylor.*New/ }).click();
+  await page.getByText('From the starter list “Cask classics”: check it against the pump clip or can.').waitFor();
+  assert.equal(await page.getByLabel('Brewery').inputValue(), 'Timothy Taylor');
+  assert.equal(await page.getByLabel('Style').inputValue(), 'Pale Ale');
+  assert.equal(await page.getByLabel('ABV %').inputValue(), '4.3');
+  await page.getByRole('button', { name: 'Use this beer' }).click();
+  await photo(page, 30);
+  await pickRating(page, 8);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expectToast(page, /logged/);
+  // back on the list: Landlord is no longer new
+  await page.getByRole('heading', { name: 'Cask classics' }).waitFor();
+  await page.getByRole('button', { name: 'All (87)' }).click();
+  await page.getByLabel('Search this list').fill('landlord');
+  await page.getByRole('button', { name: /^Landlord.*You’ve had it/ }).waitFor();
+  await eventually(`select b.brewery, b.style, b.abv::float from public.logs l join public.beers b on b.id = l.beer_id where b.name = 'Landlord'`, [
+    { brewery: 'Timothy Taylor', style: 'Pale Ale', abv: 4.3 },
+  ]);
+  // and starter beers turn up when searching for a beer to log
+  await page.goto(`${site.url}/#/`);
+  await openLog(page);
+  await page.getByLabel('Search beers').fill('doom');
+  await page.getByRole('button', { name: /^Doom Bar.*Sharp's.*Cask classics/ }).click();
+  assert.equal(await page.getByLabel('Brewery').inputValue(), "Sharp's");
+  await page.getByRole('button', { name: 'Cancel' }).click();
 });
 
 if (SHOTS) await screenshots();

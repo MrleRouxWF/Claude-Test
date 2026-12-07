@@ -1,21 +1,23 @@
 // Beer lists: festival programmes, tap lists and shop shelves the group
 // pastes in, to see what's new to the group and log straight from them.
 // Reading works offline (lists sync with everything else); making or
-// changing a list needs signal.
+// changing a list needs signal. The starter lists that come with the app
+// (src/lib/starter.ts) use the same screens, read-only.
 import { useDeferredValue, useMemo, useState } from 'react';
 import { beerTag, TagBadge, type BeerTag } from '../components/BeerPicker';
 import { Banner, Confirm, Empty, Topbar } from '../components/common';
 import { Icon } from '../components/Icon';
 import { beerLine, int, plural, shortDate } from '../lib/format';
 import { breweryNames } from '../lib/fuzzy';
-import { useOnline, useStats } from '../lib/hooks';
-import { listToText, matchItems, MAX_ITEMS, MAX_TEXT, parseList, type Order } from '../lib/lists';
+import { useAllLists, useList, useOnline, useStats } from '../lib/hooks';
+import { beerMatcher, listToText, MAX_ITEMS, MAX_TEXT, parseList, type ItemMatch, type Order } from '../lib/lists';
 import { beerKey, normText } from '../lib/normalize';
 import { back, go, replace } from '../lib/router';
 import type { Stats } from '../lib/stats';
 import { toast, useApp, type View } from '../lib/store';
+import { isStarter, STARTER_CAVEAT } from '../lib/starter';
 import { deleteList, errorText, saveList } from '../lib/sync';
-import type { Beer, ListItem } from '../lib/types';
+import type { Beer, BeerList, ListItem } from '../lib/types';
 import { uuid } from '../lib/uuid';
 
 interface Row {
@@ -27,8 +29,15 @@ interface Row {
   maybe: Beer | null;
 }
 
-function rowsOf(items: ListItem[], view: View, stats: Stats | null): Row[] {
-  const matches = matchItems(items, Object.values(view.beers));
+type Matcher = (items: ListItem[]) => ItemMatch[];
+
+/** One matcher per set of the group's beers, shared by every list on screen. */
+function useMatcher(view: View): Matcher {
+  return useMemo(() => beerMatcher(Object.values(view.beers)), [view.beers]);
+}
+
+function rowsOf(items: ListItem[], match: Matcher, view: View, stats: Stats | null): Row[] {
+  const matches = match(items);
   return items.map((item, i) => {
     const { beer, maybe } = matches[i];
     return { item, beer, maybe, tag: beerTag(stats, beer?.id ?? null, view.me) };
@@ -46,8 +55,8 @@ function counts(rows: Row[]) {
 function SwitchedOff() {
   return (
     <Banner kind="info">
-      Lists aren’t switched on yet: the database needs a one-off update (see “Beer lists” in the README). Until then, lists
-      can’t be saved or shared.
+      Lists aren’t switched on yet: the database needs a one-off update (see “Beer lists” in the README). Until then, the
+      group can’t save or share its own lists. The starter lists work anyway.
     </Banner>
   );
 }
@@ -55,11 +64,37 @@ function SwitchedOff() {
 // ------------------------------------------------------------------ all lists
 
 export function ListsScreen() {
-  const lists = useApp((s) => s.data.lists);
   const off = useApp((s) => s.data.listsOff);
+  const { own, starter } = useAllLists();
   const { view, stats } = useStats();
-  const sorted = useMemo(() => Object.values(lists).sort((a, b) => b.updated_at.localeCompare(a.updated_at)), [lists]);
-  const summaries = useMemo(() => new Map(sorted.map((l) => [l.id, counts(rowsOf(l.items, view, stats))])), [sorted, view, stats]);
+  const match = useMatcher(view);
+  const summaries = useMemo(
+    () => new Map([...own, ...starter].map((l) => [l.id, counts(rowsOf(l.items, match, view, stats))])),
+    [own, starter, match, view, stats],
+  );
+
+  const row = (l: BeerList) => {
+    const c = summaries.get(l.id)!;
+    return (
+      <a key={l.id} className="item" href={`#/list/${l.id}`}>
+        <span className="grow" style={{ minWidth: 0 }}>
+          <span className="ellipsis" style={{ display: 'block', fontWeight: 700 }}>
+            {l.name}
+          </span>
+          <span className="small muted" style={{ display: 'block' }}>
+            {plural(l.item_count, 'beer')} · {int(c.fresh)} new to the group
+            {c.mine > 0 && ` · ${int(c.mine)} you’ve had`}
+          </span>
+          {!isStarter(l) && (
+            <span className="tiny muted" style={{ display: 'block' }}>
+              {view.profile[l.created_by ?? '']?.display_name ?? 'Someone'} · {shortDate(l.created_at, view.settings?.timezone)}
+            </span>
+          )}
+        </span>
+        <Icon name="chevronRight" />
+      </a>
+    );
+  };
 
   return (
     <>
@@ -71,38 +106,28 @@ export function ListsScreen() {
         )}
       </Topbar>
       {off && <SwitchedOff />}
-      {!off && sorted.length === 0 && (
+      {!off && own.length === 0 && (
         <div className="card">
-          <Empty icon="list" title="No lists yet">
+          <Empty icon="list" title="No lists of your own yet">
             Paste in a beer festival’s programme, a pub’s tap list or a bottle shop’s shelf, and see at a glance what’s new
             to the group. Lists are shared with everyone in the group.
           </Empty>
         </div>
       )}
-      {sorted.length > 0 && (
-        <div className="card list" style={{ paddingTop: 2, paddingBottom: 2 }}>
-          {sorted.map((l) => {
-            const c = summaries.get(l.id)!;
-            return (
-              <a key={l.id} className="item" href={`#/list/${l.id}`}>
-                <span className="grow" style={{ minWidth: 0 }}>
-                  <span className="ellipsis" style={{ display: 'block', fontWeight: 700 }}>
-                    {l.name}
-                  </span>
-                  <span className="small muted" style={{ display: 'block' }}>
-                    {plural(l.item_count, 'beer')} · {int(c.fresh)} new to the group
-                    {c.mine > 0 && ` · ${int(c.mine)} you’ve had`}
-                  </span>
-                  <span className="tiny muted" style={{ display: 'block' }}>
-                    {view.profile[l.created_by ?? '']?.display_name ?? 'Someone'} · {shortDate(l.created_at, view.settings?.timezone)}
-                  </span>
-                </span>
-                <Icon name="chevronRight" />
-              </a>
-            );
-          })}
+      {own.length > 0 && (
+        <div className="card list" style={{ paddingTop: 2, paddingBottom: 2 }} aria-label="Your lists">
+          {own.map(row)}
         </div>
       )}
+      <h2 className="section-title" style={{ margin: '18px 2px 4px' }}>
+        Starter lists
+      </h2>
+      <p className="small muted" style={{ margin: '0 2px 10px' }}>
+        Beers you’re likely to come across in UK pubs and shops, to look through even with no signal.
+      </p>
+      <div className="card list" style={{ paddingTop: 2, paddingBottom: 2 }} aria-label="Starter lists">
+        {starter.map(row)}
+      </div>
     </>
   );
 }
@@ -112,12 +137,13 @@ export function ListsScreen() {
 type Filter = 'new' | 'notMine' | 'all';
 
 export function ListScreen({ id }: { id: string }) {
-  const list = useApp((s) => s.data.lists[id]);
+  const list = useList(id);
   const { view, stats } = useStats();
+  const match = useMatcher(view);
   const [filter, setFilter] = useState<Filter>('new');
   const [query, setQuery] = useState('');
   const [shown, setShown] = useState(100);
-  const rows = useMemo(() => (list ? rowsOf(list.items, view, stats) : []), [list, view, stats]);
+  const rows = useMemo(() => (list ? rowsOf(list.items, match, view, stats) : []), [list, match, view, stats]);
   const c = counts(rows);
 
   if (!list) {
@@ -145,13 +171,16 @@ export function ListScreen({ id }: { id: string }) {
   return (
     <>
       <Topbar title={list.name} back={() => back('/lists')}>
-        <a className="btn small" href={`#/list/${list.id}/edit`}>
-          <Icon name="edit" size={18} /> Edit
-        </a>
+        {!isStarter(list) && (
+          <a className="btn small" href={`#/list/${list.id}/edit`}>
+            <Icon name="edit" size={18} /> Edit
+          </a>
+        )}
       </Topbar>
       {list.note && <p style={{ margin: '0 2px 8px' }}>{list.note}</p>}
       <p className="small muted" style={{ margin: '0 2px 10px' }}>
-        {plural(list.item_count, 'beer')} · {int(c.fresh)} new to the group · {int(c.mine)} you’ve had
+        {plural(list.item_count, 'beer')} · {int(c.fresh)} new to the group
+        {c.mine > 0 && ` · ${int(c.mine)} you’ve had`}
       </p>
       <input
         className="input"
@@ -206,8 +235,14 @@ export function ListScreen({ id }: { id: string }) {
         </div>
       )}
       <p className="tiny muted" style={{ margin: '12px 2px' }}>
-        Added by {who(list.created_by)} on {shortDate(list.created_at, view.settings?.timezone)}
-        {list.updated_by && list.updated_at !== list.created_at && `, changed by ${who(list.updated_by)}`}. Tap a beer to log it.
+        {isStarter(list) ? (
+          <>A starter list that comes with the app. {STARTER_CAVEAT} Tap a beer to log it.</>
+        ) : (
+          <>
+            Added by {who(list.created_by)} on {shortDate(list.created_at, view.settings?.timezone)}
+            {list.updated_by && list.updated_at !== list.created_at && `, changed by ${who(list.updated_by)}`}. Tap a beer to log it.
+          </>
+        )}
       </p>
     </>
   );
@@ -220,6 +255,7 @@ export function ListEditScreen({ id }: { id?: string }) {
   const off = useApp((s) => s.data.listsOff);
   const online = useOnline();
   const { view, stats } = useStats();
+  const match = useMatcher(view);
   // the id is made once, so a save retried after a dropped signal can't make two lists
   const [listId] = useState(() => existing?.id ?? uuid());
   const [name, setName] = useState(existing?.name ?? '');
@@ -241,10 +277,11 @@ export function ListEditScreen({ id }: { id?: string }) {
     () =>
       rowsOf(
         parsed.beers.map((b, pos) => ({ ...b, pos, beer_key: beerKey(b.brewery, b.name) })),
+        match,
         view,
         stats,
       ),
-    [parsed, view, stats],
+    [parsed, match, view, stats],
   );
   const c = counts(preview);
   const ready = !!name.trim() && parsed.beers.length > 0 && !saving && !off;

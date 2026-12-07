@@ -52,6 +52,10 @@ Run all four checks before pushing. Look at the `--shots` screenshots after visu
   change the count. Items are matched to beers by `beer_key`. Lists sync through their own RPC, `get_lists` (not
   `get_snapshot`, so `0001` stays untouched and a missing `0002` is detectable); a full snapshot must keep
   `lists`/`listsTime`. Saving replaces the whole list and needs signal; reading works offline.
+- **Starter lists** (`src/data/starterLists.ts`, read by `src/lib/starter.ts`) live only in the app: ids
+  `starter-<slug>`, read-only, never sent to `save_beer_list`. Lines are strict (`Brewery | Beer | Style | ABV`) and
+  `tests/unit/starter.test.ts` checks every one: valid styles, no beer twice across lists, one spelling per brewery,
+  alcohol-free beers carry an ABV. Written from general knowledge: leave ABV empty unless it’s well established.
 - **Rules are applied by the app** from the `settings` row (`ruleCheck` in `stats.ts`); raw logs never change when
   rules do. Settings lock at `starts_at` (enforced in `update_settings`).
 - **Stats are pure functions** of synced data + pending logs, in `settings.timezone` (Europe/London). A beer day runs

@@ -383,33 +383,64 @@ export interface ItemMatch {
   maybe: Beer | null;
 }
 
-/** Which list items the group already has, exactly or probably. */
-export function matchItems(items: ListItem[], beers: Iterable<Beer>): ItemMatch[] {
+/**
+ * Matches list items to the group's beers. Make one per set of beers and use
+ * it for every list: the beers are indexed once (on the first item with no
+ * exact match), and each list's answer is kept until the beers change.
+ */
+export function beerMatcher(beers: Iterable<Beer>): (items: ListItem[]) => ItemMatch[] {
   const live = [...beers].filter((b) => !b.merged_into);
   const byKey = new Map(live.map((b) => [b.beer_key || beerKey(b.brewery, b.name), b]));
-  let prepared: Array<{ beer: Beer; name: Set<string>; brewery: Set<string> }> | null = null;
+  // name trigrams, and which beers have each one: only beers sharing a trigram with an item can be like it
+  let index: { names: Set<string>[]; breweries: Array<Set<string> | undefined>; postings: Map<string, number[]> } | null = null;
+  const prepare = () => {
+    const names = live.map((b) => trigrams(normText(b.name)));
+    const postings = new Map<string, number[]>();
+    names.forEach((set, i) => {
+      for (const t of set) {
+        const p = postings.get(t);
+        if (p) p.push(i);
+        else postings.set(t, [i]);
+      }
+    });
+    return { names, breweries: [] as Array<Set<string> | undefined>, postings };
+  };
   const jaccard = (A: Set<string>, B: Set<string>) => {
     if (!A.size || !B.size) return 0;
     let inter = 0;
     for (const t of A) if (B.has(t)) inter++;
     return inter / (A.size + B.size - inter);
   };
-  return items.map((item) => {
+  const one = (item: ListItem): ItemMatch => {
     const exact = byKey.get(item.beer_key || beerKey(item.brewery, item.name)) ?? null;
     if (exact) return { beer: exact, maybe: null };
-    prepared ??= live.map((beer) => ({ beer, name: trigrams(normText(beer.name)), brewery: trigrams(breweryKey(beer.brewery)) }));
+    index ??= prepare();
     const name = trigrams(normText(item.name));
+    const shared = new Map<number, number>();
+    for (const t of name) for (const i of index.postings.get(t) ?? []) shared.set(i, (shared.get(i) ?? 0) + 1);
     const brewery = trigrams(breweryKey(item.brewery));
-    let best: { beer: Beer; score: number } | null = null;
-    for (const p of prepared) {
-      const ns = jaccard(name, p.name);
+    let best: { i: number; score: number } | null = null;
+    for (const [i, inter] of shared) {
+      const ns = inter / (name.size + index.names[i].size - inter);
       if (ns < 0.42) continue;
-      const bs = jaccard(brewery, p.brewery);
+      const bs = jaccard(brewery, (index.breweries[i] ??= trigrams(breweryKey(live[i].brewery))));
       if ((ns >= 0.6 && bs >= 0.45) || bs >= 0.8) {
         const score = ns * 2 + bs;
-        if (!best || score > best.score) best = { beer: p.beer, score };
+        // the best score wins; on a tie, the beer that comes first
+        if (!best || score > best.score || (score === best.score && i < best.i)) best = { i, score };
       }
     }
-    return { beer: null, maybe: best?.beer ?? null };
-  });
+    return { beer: null, maybe: best ? live[best.i] : null };
+  };
+  const answers = new WeakMap<ListItem[], ItemMatch[]>();
+  return (items) => {
+    let found = answers.get(items);
+    if (!found) answers.set(items, (found = items.map(one)));
+    return found;
+  };
+}
+
+/** Which list items the group already has, exactly or probably. */
+export function matchItems(items: ListItem[], beers: Iterable<Beer>): ItemMatch[] {
+  return beerMatcher(beers)(items);
 }

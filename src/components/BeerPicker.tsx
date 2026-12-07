@@ -3,6 +3,7 @@ import { beerLine } from '../lib/format';
 import { breweryNames, checkDuplicates, searchBeers } from '../lib/fuzzy';
 import { beerKey } from '../lib/normalize';
 import { parseAbv } from '../lib/parse';
+import { isStarter } from '../lib/starter';
 import type { Stats } from '../lib/stats';
 import { ALL_STYLES, STYLE_FAMILIES } from '../lib/styles';
 import type { Beer, BeerList, ListItem } from '../lib/types';
@@ -31,7 +32,6 @@ export function TagBadge({ tag }: { tag: BeerTag }) {
   return <span className="badge">{tag === 'mine' ? 'You’ve had it' : 'Group has it'}</span>;
 }
 
-/** Parses "4.5", "4,5" or "4.5%"; empty → null; nonsense → NaN. */
 /** What the new-beer form starts with: typed text, or a beer from one of the group's lists. */
 export interface Prefill {
   name: string;
@@ -48,7 +48,9 @@ export function fromListItem(item: ListItem, list: BeerList): Prefill {
     brewery: item.brewery,
     style: item.style && ALL_STYLES.includes(item.style) ? item.style : null,
     abv: item.abv,
-    source: `From the list “${list.name}”`,
+    source: isStarter(list)
+      ? `From the starter list “${list.name}”: check it against the pump clip or can.`
+      : `From the list “${list.name}”`,
   };
 }
 
@@ -166,7 +168,7 @@ export function BeerPicker({ value, onChange, beers, stats, me, nearby, lists = 
           ))}
           {listHits.length > 0 && (
             <div className="small muted" style={{ padding: '10px 12px 2px' }}>
-              On your lists
+              On lists
             </div>
           )}
           {listHits.map(({ item, list }) => (

@@ -13,9 +13,10 @@ import {
   type PlaceChoice,
 } from '../components/PlacePicker';
 import { clockTime, money } from '../lib/format';
-import { useLocal } from '../lib/hooks';
+import { useAllLists, useLocal } from '../lib/hooks';
 import { compressPhoto, type Compressed } from '../lib/photos';
 import { back, replace, useRoute } from '../lib/router';
+import { starterList } from '../lib/starter';
 import { computeStats, currentSeason, INELIGIBLE_TEXT, previewLog, ruleCheck } from '../lib/stats';
 import { getState, liveBeer, toast, useApp, useView, type View } from '../lib/store';
 import { MEASURES } from '../lib/styles';
@@ -90,10 +91,11 @@ export function LogScreen({ editId }: { editId?: string }) {
 
   // opened from a list (#/log?list=…&item=…): start with that beer
   const lists = useApp((s) => s.data.lists);
-  const listsArray = useMemo(() => Object.values(lists), [lists]);
+  const { all: allLists } = useAllLists();
   const { query } = useRoute();
   const [fromList] = useState(() => {
-    const list = !editId ? lists[query.get('list') ?? ''] : undefined;
+    const listId = query.get('list') ?? '';
+    const list = !editId ? (lists[listId] ?? starterList(listId)) : undefined;
     const item = list?.items.find((i) => i.pos === Number(query.get('item')));
     if (!list || !item) return null;
     const have = Object.values(view.beers).find((b) => !b.merged_into && b.beer_key === item.beer_key);
@@ -402,7 +404,7 @@ export function LogScreen({ editId }: { editId?: string }) {
         <section>
           <h2 style={{ marginBottom: 8 }}>Beer</h2>
           <BeerPicker
-            lists={listsArray}
+            lists={allLists}
             start={startWith}
             value={form.beer}
             onChange={(beer) => set({ beer })}

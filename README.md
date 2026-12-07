@@ -30,7 +30,8 @@ It is a web app you add to your home screen (a PWA): no app store, nothing to pa
   table view.
 - **Practice run.** Anything logged before the start date is a practice run, kept apart from the real count.
 - **Beer lists.** Paste in a festival programme, a pub’s tap list or a bottle shop’s shelf and see at a glance which
-  beers are new to the group. Tap one to log it. Lists are shared with the group and work with no signal. See
+  beers are new to the group. Tap one to log it. Lists are shared with the group and work with no signal. The app also
+  comes with starter lists of about 280 beers you’re likely to find in UK pubs and shops. See
   [Beer lists](#beer-lists).
 - **Your data is yours.** Anyone can download every log as a spreadsheet (Me → Your data).
 
@@ -187,10 +188,18 @@ understood, what’s new to the group, and any lines it couldn’t place (usuall
 A list never changes the count. A beer on it only counts once someone logs it, as usual. Anyone in the group can
 change or delete any list. Lists can be read with no signal, but saving one needs the internet.
 
+**Starter lists** come with the app: cask classics, craft favourites, what’s on the bar in most pubs, world beers,
+alcohol-free and cider, about 280 beers in all. They work with no signal and before the database update below, and
+can’t be changed in the app. They were put together from general knowledge, not an official source, so a few beers
+may have changed or stopped. An ABV is given only where it’s well known (it’s left blank where cask and bottle differ),
+so check the pump clip when you log one. To correct or add a beer, edit
+[`src/data/starterLists.ts`](src/data/starterLists.ts): one beer per line, `Brewery | Beer | Style | ABV`.
+
 ### Switching lists on (once)
 
 Lists need a database update, [`supabase/migrations/0002_beer_lists.sql`](supabase/migrations/0002_beer_lists.sql).
-Until it’s applied, the Lists screen says they aren’t switched on and the rest of the app works as before. Pick one:
+Until it’s applied, the Lists screen says the group’s own lists aren’t switched on; the starter lists and the rest of
+the app work as before. Pick one:
 
 - **Claude with the Supabase connector:** ask Claude to apply `0002_beer_lists.sql` to the project and record it in
   `private.schema_migrations`.
@@ -239,7 +248,7 @@ Then tap the sync button on Home (the circular arrows), or reopen the app.
   Overpass server. Pick places by hand (or Home) if you’d rather it didn’t. These services are free and often busy:
   if none answers, the app says which failed and you pick the place yourself.
 - **Beer lists** are stored with the group’s data and visible only to the group. Pasting a list sends nothing anywhere
-  else.
+  else. The starter lists are part of the app itself.
 
 ## For developers
 
@@ -276,6 +285,7 @@ server reads first.
 | `src/lib/normalize.ts`, `fuzzy.ts` | Beer identity and near-duplicate search (mirrors the SQL) |
 | `src/lib/venues.ts` | OpenStreetMap lookup and pub ranking |
 | `src/lib/lists.ts` | Reading pasted beer lists (festival programmes, tap lists, spreadsheets) and matching them to the group’s beers |
+| `src/data/starterLists.ts`, `src/lib/starter.ts` | The starter lists that come with the app, and reading them |
 | `supabase/migrations/` | Tables, security rules, functions, storage |
 | `scripts/` | Backend setup, local test Postgres, icon rendering |
 | `tests/` | Unit, database and end-to-end tests, and the fake backend |
