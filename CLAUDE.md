@@ -14,7 +14,9 @@ then). The README is the user-facing guide; this file is for working on the code
   of 2026.
 - Security Advisor’s “SECURITY DEFINER function executable” warnings are by design (each public function calls
   `private.require_member()`; `check_invite` is for sign-up). Never revoke them.
-- Hosting plan: Cloudflare Pages (`npm run build`, output `dist`).
+- Hosting: Netlify project `beer-1000` (`https://beer-1000.netlify.app`); build settings in `netlify.toml`. It deploys
+  `main` once the repo is linked in Netlify. Deploying through the Netlify connector instead runs an upload to
+  `mcp.netlify.com`, which this repo's cloud environment doesn't allow.
 
 ## Commands
 

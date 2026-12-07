@@ -129,27 +129,26 @@ code**: never commit it.
 
 ## Host it
 
-Any static host works. [Cloudflare Pages](https://pages.cloudflare.com) is free, with unlimited bandwidth and 500
-builds a month.
+This group’s copy is on **Netlify**: the project `beer-1000`, at `https://beer-1000.netlify.app`. `netlify.toml`
+holds the build settings (build command `npm run build`, publish directory `dist`), and `.node-version` picks Node 22.
 
 1. **Make this GitHub repo private** (Settings → General → Change visibility). It isn’t dangerous public, but there’s
    no reason to publish your group’s app.
-2. In Cloudflare: **Workers & Pages → Create application → Pages → Import an existing Git repository**. Connect
-   GitHub when asked (you can allow just this repo), pick the repo, then **Begin setup**.
-3. Production branch `main`. Framework preset **None**, build command `npm run build`, build output directory
-   `dist`. No environment variables needed: `.node-version` picks Node 22.
-4. **Save and Deploy.** You get an address like `https://beer-1000.pages.dev`. Every push to `main` redeploys.
-5. **Turn off preview builds:** in the project’s **Settings**, under **Branch control**, set **Preview branch** to
-   **None**. Otherwise every other branch pushed (Claude makes one per session) gets its own public copy of the app,
-   wired to the real database, and each one uses up a build.
+2. **Link the repo once**, so that every merge to `main` deploys itself: in the `beer-1000` project on Netlify, under
+   **Project configuration**, find **Continuous deployment** and choose **Link repository**. Pick GitHub, allow
+   access to this repo, then choose it and the `main` branch. Netlify reads the rest from `netlify.toml`.
+3. **Mind the credits.** Each production deploy costs 15 of the team’s 300 credits a month, shared with the team’s
+   other projects. When they run out, Netlify pauses the team’s projects until the next month, so merge changes in
+   batches.
 
 `public/_headers` already stops search engines indexing the app and makes sure updates arrive. When a new version
 is deployed, open apps show a **Reload** button.
 
-**Netlify works too:** build command `npm run build`, publish directory `dist`; it reads `_headers` and
-`.node-version` the same way. Check your plan first. Netlify accounts made since September 2025 get 300 credits a
-month, and each production deploy costs 15, so roughly 20 deploys a month before the site is paused until the next
-month. Accounts made before then keep the old limits.
+**Cloudflare Pages works too**, with unlimited bandwidth and 500 builds a month: **Workers & Pages → Create
+application → Pages → Import an existing Git repository**, production branch `main`, framework preset **None**, build
+command `npm run build`, output directory `dist`. Then, in the project’s **Settings** under **Branch control**, set
+**Preview branch** to **None**; otherwise every other branch pushed gets its own public copy wired to the real
+database.
 
 ## Invite your mates
 
