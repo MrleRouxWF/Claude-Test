@@ -132,7 +132,7 @@ function Hero({ stats, settings, now }: { stats: Stats; settings: Settings; now:
         <div className="hero-label">Practice run · the count starts {longDate(settings.starts_at, settings.timezone)}</div>
         <div className="row" style={{ alignItems: 'baseline', gap: 10, marginTop: 6 }}>
           <span className="hero-figure">{int(stats.groupUniques)}</span>
-          <span className="hero-of">practice beers</span>
+          <span className="hero-of">{stats.groupUniques === 1 ? 'practice beer' : 'practice beers'}</span>
         </div>
         <p className="small muted" style={{ margin: '8px 0 0' }}>
           {days > 0 ? `${plural(days, 'day')} to go. ` : ''}Practice logs stay in your history but don’t count toward the{' '}

@@ -14,13 +14,12 @@ then). The README is the user-facing guide; this file is for working on the code
   of 2026.
 - Security Advisor’s “SECURITY DEFINER function executable” warnings are by design (each public function calls
   `private.require_member()`; `check_invite` is for sign-up). Never revoke them.
-- Hosting: Netlify project `beer-1000` (`https://beer-1000.netlify.app`), build settings in `netlify.toml`. Until the
-  repo is linked in Netlify, deploy through the Netlify connector: deploy-site returns an `npx @netlify/mcp …
-  --proxy-path …` command that zips the current folder and uploads it to `mcp.netlify.com` (allowed in this repo’s
-  cloud environment). Run it from a clean `git archive HEAD` export. Each production deploy costs 15 of the team’s
-  monthly Netlify credits.
+- Hosting: Netlify project `beer-1000` (`https://beer-1000.netlify.app`), linked to this repo: Netlify builds `main`
+  on every push using `netlify.toml`, and by default pull requests get Deploy Previews (public links that use the live
+  database). Each production deploy costs 15 of the team’s monthly credits. Don’t deploy by hand (the Netlify
+  connector’s upload command) unless asked: the live site should always be `main`.
 - In cloud sessions Node’s built-in `fetch` ignores the session proxy unless run with `NODE_USE_ENV_PROXY=1` (Node ≥
-  22.21): the Netlify deploy command and `npm run setup:supabase` both need it.
+  22.21): `npm run setup:supabase` and the Netlify connector’s upload command both need it.
 
 ## Commands
 
@@ -54,6 +53,12 @@ Run all four checks before pushing. Look at the `--shots` screenshots after visu
   sum to the group total.
 - **Pub auto-pick only when confident** (`rankCandidates`): within reach, and a clear margin over the runner-up, or
   you’re still where your last log was. Never override a place the user chose.
+- **Nearby places never depend on one server** (`fetchOsmPlaces` in `src/lib/venues.ts`). The free OpenStreetMap
+  services are unreliable (late 2026: overpass-api.de failing most requests; the Private.coffee mirror broken), so
+  sources are asked in turn (Overpass → Photon → mirror), the next one starts after a failure or 3 s, and the first
+  good answer wins. An Overpass `remark` with “runtime error” is a failure, not “nothing nearby”. Photon gives the
+  same OSM type/id, which is what venues match on. The e2e run mocks `/overpass/` and `/photon/`: this container
+  can’t reach them.
 - **Migrations:** `0001_init.sql` is live; never edit it. Add `0002_….sql` etc., test locally, apply it (setup script or
   connector) and record the file name in `private.schema_migrations`. Check what landed by comparing `md5(prosrc)` per
   function with a local load of the file: tool calls can decode `\uXXXX` in SQL text into the characters themselves.

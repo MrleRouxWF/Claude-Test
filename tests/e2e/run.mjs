@@ -1,7 +1,8 @@
 // End-to-end: the built app in a phone-sized Chromium, against the fake
 // Supabase (real migrations on local Postgres). Covers joining, logging with
 // a photo and pub detection, a second person, logging offline, editing,
-// merging duplicates, the rules, the member cap and the stats screens.
+// merging duplicates, the rules, the member cap, the stats screens and the
+// backup map service.
 //
 //   npm run build && node tests/e2e/run.mjs [--shots]
 //
@@ -28,6 +29,19 @@ const OSM = {
     { type: 'node', id: 1003, lat: 53.7999, lon: -1.5501, tags: { amenity: 'restaurant', name: 'Pizza Place' } },
   ],
 };
+// the same places as the backup map service (Photon) gives them
+const PHOTON = {
+  type: 'FeatureCollection',
+  features: OSM.elements.map((e) => {
+    const [key, value] = Object.entries(e.tags).find(([k]) => ['amenity', 'shop'].includes(k));
+    return {
+      type: 'Feature',
+      geometry: { type: 'Point', coordinates: [e.lon ?? e.center.lon, e.lat ?? e.center.lat] },
+      properties: { osm_type: e.type[0].toUpperCase(), osm_id: e.id, osm_key: key, osm_value: value, name: e.tags.name },
+    };
+  }),
+};
+const json = (body) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
 
 let failures = 0;
 async function step(name, fn) {
@@ -56,7 +70,8 @@ async function newPhone() {
     timezoneId: 'Europe/London',
     locale: 'en-GB',
   });
-  await context.route(/overpass/, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(OSM) }));
+  await context.route(/overpass/, (route) => route.fulfill(json(OSM)));
+  await context.route(/photon/, (route) => route.fulfill(json(PHOTON)));
   const page = await context.newPage();
   page.on('pageerror', (e) => console.log('    [page error]', e.message));
   page.on('console', (m) => m.type() === 'error' && !/Failed to load resource|ERR_INTERNET_DISCONNECTED|net::ERR/.test(m.text()) && console.log('    [console]', m.text()));
@@ -194,6 +209,7 @@ await step('log a new beer with a photo; the pub is found from GPS', async () =>
 });
 
 await step('the feed shows the log with its photo from storage', async () => {
+  await A.page.locator('.hero-of', { hasText: /^practice beer$/ }).waitFor(); // one beer, not "1 practice beers"
   await A.page.getByRole('link', { name: /Table Beer/ }).first().waitFor();
   await A.page.waitForFunction(() => [...document.querySelectorAll('.thumb img')].some((i) => i.complete && i.naturalWidth > 0), null, { timeout: 10_000 });
   assert.ok(fake.stats.downloads >= 1);
@@ -344,6 +360,37 @@ await step('a member can only edit their own logs', async () => {
   const theirs = (await q(`select l.id from public.logs l join public.profiles p on p.id = l.user_id where p.display_name = 'Sam' limit 1`))[0].id;
   await A.page.goto(`${site.url}/#/edit/${theirs}`);
   await A.page.getByText('You can only change your own logs.').waitFor();
+});
+
+await step('with the main map server down, nearby places come from the backup; with all down, it says why', async () => {
+  const { context, page } = B;
+  const openPlaces = async () => {
+    await page.goto(`${site.url}/#/`);
+    await page.reload(); // forgets places found earlier
+    await openLog(page);
+    await page.getByRole('button', { name: /The Crown/ }).click(); // already a group place, so picked either way
+    await page.getByRole('heading', { name: 'Where are you?' }).waitFor();
+  };
+  await context.unroute(/overpass/);
+  await context.route(/overpass/, (route) => route.fulfill({ status: 502, body: 'Bad Gateway' }));
+  await openPlaces();
+  await page.getByRole('button', { name: /North Bar/ }).waitFor(); // only the map knows it
+
+  await context.unroute(/photon/);
+  await context.route(/photon/, (route) => route.abort('connectionrefused'));
+  await openPlaces();
+  await page.getByText('Couldn’t load nearby places: no signal, or the free map services are busy.', { exact: false }).waitFor();
+  await page.getByText('overpass-api.de: error 502 · photon.komoot.io: couldn’t connect · overpass.private.coffee: error 502').waitFor();
+  assert.equal(await page.getByRole('button', { name: /North Bar/ }).count(), 0);
+  if (SHOTS) {
+    mkdirSync(join(root, 'tests', 'e2e', 'shots'), { recursive: true });
+    await page.screenshot({ path: join(root, 'tests', 'e2e', 'shots', 'places-error.png') });
+  }
+
+  await context.unroute(/overpass/);
+  await context.route(/overpass/, (route) => route.fulfill(json(OSM)));
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await page.getByRole('button', { name: /North Bar/ }).waitFor();
 });
 
 if (SHOTS) await screenshots();
