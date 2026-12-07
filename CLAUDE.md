@@ -8,15 +8,19 @@ then). The README is the user-facing guide; this file is for working on the code
 - The app, schema and tests are complete and passing locally against a fake Supabase.
 - **The Supabase project is live**: `beer-1000` (London, free plan); URL and publishable key in
   `public/app-config.json`. It was set up through the Supabase connector (MCP): it runs SQL but can’t change auth
-  settings, so “Confirm email” has to be switched off by hand in the dashboard. This repo’s cloud environment couldn’t
+  settings, so “Confirm email” was switched off by hand in the dashboard. This repo’s cloud environment couldn’t
   reach `*.supabase.co` or `api.supabase.com` (network policy).
 - Use the publishable key (`sb_publishable_…`), never the legacy `anon` JWT: Supabase retires legacy keys at the end
   of 2026.
 - Security Advisor’s “SECURITY DEFINER function executable” warnings are by design (each public function calls
   `private.require_member()`; `check_invite` is for sign-up). Never revoke them.
-- Hosting: Netlify project `beer-1000` (`https://beer-1000.netlify.app`); build settings in `netlify.toml`. It deploys
-  `main` once the repo is linked in Netlify. Deploying through the Netlify connector instead runs an upload to
-  `mcp.netlify.com`, which this repo's cloud environment doesn't allow.
+- Hosting: Netlify project `beer-1000` (`https://beer-1000.netlify.app`), build settings in `netlify.toml`. Until the
+  repo is linked in Netlify, deploy through the Netlify connector: deploy-site returns an `npx @netlify/mcp …
+  --proxy-path …` command that zips the current folder and uploads it to `mcp.netlify.com` (allowed in this repo’s
+  cloud environment). Run it from a clean `git archive HEAD` export. Each production deploy costs 15 of the team’s
+  monthly Netlify credits.
+- In cloud sessions Node’s built-in `fetch` ignores the session proxy unless run with `NODE_USE_ENV_PROXY=1` (Node ≥
+  22.21): the Netlify deploy command and `npm run setup:supabase` both need it.
 
 ## Commands
 
