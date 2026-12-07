@@ -14,13 +14,12 @@ then). The README is the user-facing guide; this file is for working on the code
   of 2026.
 - Security Advisor’s “SECURITY DEFINER function executable” warnings are by design (each public function calls
   `private.require_member()`; `check_invite` is for sign-up). Never revoke them.
-- Hosting: Netlify project `beer-1000` (`https://beer-1000.netlify.app`), build settings in `netlify.toml`. Until the
-  repo is linked in Netlify, deploy through the Netlify connector: deploy-site returns an `npx @netlify/mcp …
-  --proxy-path …` command that zips the current folder and uploads it to `mcp.netlify.com` (allowed in this repo’s
-  cloud environment). Run it from a clean `git archive HEAD` export. Each production deploy costs 15 of the team’s
-  monthly Netlify credits.
+- Hosting: Netlify project `beer-1000` (`https://beer-1000.netlify.app`), linked to this repo: Netlify builds `main`
+  on every push using `netlify.toml`, and by default pull requests get Deploy Previews (public links that use the live
+  database). Each production deploy costs 15 of the team’s monthly credits. Don’t deploy by hand (the Netlify
+  connector’s upload command) unless asked: the live site should always be `main`.
 - In cloud sessions Node’s built-in `fetch` ignores the session proxy unless run with `NODE_USE_ENV_PROXY=1` (Node ≥
-  22.21): the Netlify deploy command and `npm run setup:supabase` both need it.
+  22.21): `npm run setup:supabase` and the Netlify connector’s upload command both need it.
 
 ## Commands
 
