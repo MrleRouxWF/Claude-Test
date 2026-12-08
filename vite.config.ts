@@ -43,6 +43,13 @@ export default defineConfig({
               cacheableResponse: { statuses: [200] },
             },
           },
+          {
+            // the barcode decoder (~1 MB, only for phones without a built-in
+            // one): fetched on the first scan, not on install, then kept
+            urlPattern: ({ url }) => url.pathname.endsWith('.wasm'),
+            handler: 'CacheFirst',
+            options: { cacheName: 'decoder', expiration: { maxEntries: 2 }, cacheableResponse: { statuses: [200] } },
+          },
         ],
       },
     }),

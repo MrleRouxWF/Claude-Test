@@ -54,6 +54,21 @@ async function draw(
   return toBlob(canvas, quality);
 }
 
+/** The photo's pixels, shrunk so the longer edge is at most `maxEdge` (for reading barcodes). */
+export async function pixels(file: Blob, maxEdge: number): Promise<ImageData> {
+  const src = await decode(file);
+  const { w, h } = sizeOf(src);
+  const scale = Math.min(1, maxEdge / Math.max(w, h));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(w * scale));
+  canvas.height = Math.max(1, Math.round(h * scale));
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) throw new Error('Canvas not available');
+  ctx.drawImage(src, 0, 0, canvas.width, canvas.height);
+  if ('close' in src) src.close();
+  return ctx.getImageData(0, 0, canvas.width, canvas.height);
+}
+
 export interface Compressed {
   photo: Blob;
   thumb: Blob;

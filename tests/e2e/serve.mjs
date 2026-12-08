@@ -13,6 +13,8 @@ const TYPES = {
   '.png': 'image/png',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
+  '.wasm': 'application/wasm',
+  '.jpg': 'image/jpeg',
 };
 
 export async function serveDist({ dir, port, config }) {
