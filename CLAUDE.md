@@ -10,8 +10,9 @@ then). The README is the user-facing guide; this file is for working on the code
   `public/app-config.json`. It was set up through the Supabase connector (MCP): it runs SQL but can’t change auth
   settings, so “Confirm email” was switched off by hand in the dashboard. This repo’s cloud environment couldn’t
   reach `*.supabase.co` or `api.supabase.com` (network policy).
-- **Migration `0002_beer_lists.sql` is NOT applied to the live project yet**: it needs the owner’s go-ahead. Until
-  then the app gets a 404 from `get_lists` and shows “Lists aren’t switched on yet” (`listsOff`).
+- **Migrations `0001_init.sql` and `0002_beer_lists.sql` are both live** (0002 since 8 December 2026, through the
+  connector, checked function by function against a local load). On a project without 0002 the app gets a 404 from
+  `get_lists` and shows “Lists aren’t switched on yet” (`listsOff`).
 - Use the publishable key (`sb_publishable_…`), never the legacy `anon` JWT: Supabase retires legacy keys at the end
   of 2026.
 - Security Advisor’s “SECURITY DEFINER function executable” warnings are by design (each public function calls
@@ -75,10 +76,11 @@ Run all four checks before pushing. Look at the `--shots` screenshots after visu
   change); a result whose key matches a group beer picks that beer instead. Barcode photos are decoded on the phone:
   the built-in `BarcodeDetector` where it exists (Android Chrome), else ZXing’s wasm, loaded from this site on the
   first scan (never from its default CDN) and cached by the service worker. The e2e run mocks `openfoodfacts.org`.
-- **Migrations:** `0001_init.sql` is live; never edit it. Add `0002_….sql` etc., test locally, apply it (setup script or
-  connector) and record the file name in `private.schema_migrations`. Check what landed by comparing `md5(prosrc)` per
-  function with a local load of the file: tool calls can decode `\uXXXX` in SQL text into the characters themselves.
-  `private.norm_text`’s regex holds literal (invisible) U+0300–U+036F; never retype it.
+- **Migrations:** `0001_init.sql` and `0002_beer_lists.sql` are live; never edit them. Add `0003_….sql` etc., test
+  locally, apply it (setup script or connector) and record the file name in `private.schema_migrations`. Check what
+  landed by comparing `md5(prosrc)` per function with a local load of the file: tool calls can decode `\uXXXX` in SQL
+  text into the characters themselves. `private.norm_text`’s regex holds literal (invisible) U+0300–U+036F; never
+  retype it.
 
 ## Conventions
 

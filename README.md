@@ -203,8 +203,9 @@ so check the pump clip when you log one. To correct or add a beer, edit
 ### Switching lists on (once)
 
 Lists need a database update, [`supabase/migrations/0002_beer_lists.sql`](supabase/migrations/0002_beer_lists.sql).
-Until it’s applied, the Lists screen says the group’s own lists aren’t switched on; the starter lists and the rest of
-the app work as before. Pick one:
+The group’s project has it already (applied 8 December 2026); this is for setting up a new one. Until it’s applied,
+the Lists screen says the group’s own lists aren’t switched on; the starter lists and the rest of the app work as
+before. Pick one:
 
 - **Claude with the Supabase connector:** ask Claude to apply `0002_beer_lists.sql` to the project and record it in
   `private.schema_migrations`.
