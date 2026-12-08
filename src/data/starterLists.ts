@@ -170,7 +170,7 @@ Wylam | Jakehead | IPA | 6.3
 Wiper and True | Milk Shake | Milk Stout | 5.3
 Kirkstall | Three Swords | Pale Ale | 4.5
 Kirkstall | Dissolution Extra IPA | IPA | 6.0
-Saltaire | Blonde | Golden Ale | 4.0
+Saltaire | Blonde | Blonde | 4.0
 Brew York | Tonkoko | Milk Stout | 4.3
 Williams Bros | Joker IPA | IPA | 5.0
 Innis & Gunn | Original | Scotch Ale | 6.6

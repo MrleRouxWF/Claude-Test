@@ -154,6 +154,10 @@ describe('styles in lists', () => {
     expect(styleWords('NEIPA')).toBe('Hazy IPA');
     expect(styleWords('Imperial Stout')).toBe('Imperial Stout');
     expect(styleWords('Märzen')).toBe('Märzen');
+    expect(styleWords('Blonde')).toBe('Blonde');
+    expect(styleWords('Blond ale')).toBe('Blonde');
+    expect(styleWords('Golden')).toBe('Golden Ale');
+    expect(styleWords('Belgian Blond')).toBe('Belgian Blonde');
     expect(styleWords('Moonshine')).toBeNull();
   });
 
