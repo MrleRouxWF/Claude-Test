@@ -25,7 +25,19 @@ import { fromLocalInputValue, toLocalInputValue } from '../lib/time';
 import type { Beer, BeerRef, Log, Serve } from '../lib/types';
 import { uuid } from '../lib/uuid';
 import { parsePrice } from '../lib/parse';
-import { fetchOsmPlaces, getPosition, haversine, NoPlacesError, rankCandidates, type OsmPlace, type Position } from '../lib/venues';
+import {
+  fetchOsmPlaces,
+  getPosition,
+  haversine,
+  loadPlaceMemory,
+  NoPlacesError,
+  placesNear,
+  rankCandidates,
+  rememberPlaces,
+  savePlaceMemory,
+  type OsmPlace,
+  type Position,
+} from '../lib/venues';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -172,12 +184,15 @@ export function LogScreen({ editId }: { editId?: string }) {
     try {
       const places = await fetchOsmPlaces(p, ctrl.signal);
       osmCache = { pos: p, at: Date.now(), places };
+      savePlaceMemory(rememberPlaces(loadPlaceMemory(), places, Date.now()));
       if (!ctrl.signal.aborted) {
         setOsm(places);
         setOsmState('ok');
       }
     } catch (e) {
       if (!ctrl.signal.aborted) {
+        // every map service failed: fall back to places this phone found here before
+        setOsm(placesNear(loadPlaceMemory(), p, Date.now()));
         setOsmWhy(e instanceof NoPlacesError ? e.reasons.join(' · ') : null);
         setOsmState('error');
       }
@@ -570,6 +585,7 @@ export function LogScreen({ editId }: { editId?: string }) {
           loc={loc}
           osm={osmState}
           osmWhy={osmWhy}
+          remembered={osmState === 'error' && osm.length > 0}
           onRetry={() => {
             if (pos) void loadOsm(pos);
             else {

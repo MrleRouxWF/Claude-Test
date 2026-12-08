@@ -474,23 +474,33 @@ await step('a member can only edit their own logs', async () => {
 
 await step('with the main map server down, nearby places come from the backup; with all down, it says why', async () => {
   const { context, page } = B;
-  const openPlaces = async () => {
+  const openPlaces = async ({ forget = false } = {}) => {
     await page.goto(`${site.url}/#/`);
-    await page.reload(); // forgets places found earlier
+    if (forget) await page.evaluate(() => localStorage.removeItem('beer1000-places')); // places this phone found before
+    await page.reload(); // forgets places found in the last half hour
     await openLog(page);
     await page.getByRole('button', { name: /The Crown/ }).click(); // already a group place, so picked either way
     await page.getByRole('heading', { name: 'Where are you?' }).waitFor();
   };
+  let overpassAsked = 0;
   await context.unroute(/overpass/);
-  await context.route(/overpass/, (route) => route.fulfill({ status: 502, body: 'Bad Gateway' }));
+  await context.route(/overpass/, (route) => {
+    overpassAsked++;
+    return route.fulfill({ status: 502, body: 'Bad Gateway' });
+  });
   await openPlaces();
   await page.getByRole('button', { name: /North Bar/ }).waitFor(); // only the map knows it
 
+  // everything down, and nothing found here before on this phone
   await context.unroute(/photon/);
   await context.route(/photon/, (route) => route.abort('connectionrefused'));
-  await openPlaces();
-  await page.getByText('Couldn’t load nearby places: no signal, or the free map services are busy.', { exact: false }).waitFor();
-  await page.getByText('overpass-api.de: error 502 · photon.komoot.io: couldn’t connect · overpass.private.coffee: error 502').waitFor();
+  overpassAsked = 0;
+  await openPlaces({ forget: true });
+  await page
+    .getByText('Couldn’t load nearby places: no signal, or the free map services are busy. Places your group has used still show.')
+    .waitFor();
+  await page.getByText('overpass-api.de: error 502 (twice) · photon.komoot.io: couldn’t connect (twice)').waitFor();
+  assert.equal(overpassAsked, 2, 'a server that turned the query away is asked once more');
   assert.equal(await page.getByRole('button', { name: /North Bar/ }).count(), 0);
   if (SHOTS) {
     mkdirSync(join(root, 'tests', 'e2e', 'shots'), { recursive: true });
@@ -501,6 +511,19 @@ await step('with the main map server down, nearby places come from the backup; w
   await context.route(/overpass/, (route) => route.fulfill(json(OSM)));
   await page.getByRole('button', { name: 'Try again' }).click();
   await page.getByRole('button', { name: /North Bar/ }).waitFor();
+
+  // everything down again: the places this phone found here a moment ago still show
+  await context.unroute(/overpass/);
+  await context.route(/overpass/, (route) => route.fulfill({ status: 502, body: 'Bad Gateway' }));
+  await openPlaces();
+  await page.getByText('Showing places this phone found here before, and places your group has used.', { exact: false }).waitFor();
+  await page.getByRole('button', { name: /North Bar/ }).waitFor();
+  if (SHOTS) await page.screenshot({ path: join(root, 'tests', 'e2e', 'shots', 'places-remembered.png') });
+
+  await context.unroute(/overpass/);
+  await context.route(/overpass/, (route) => route.fulfill(json(OSM)));
+  await context.unroute(/photon/);
+  await context.route(/photon/, (route) => route.fulfill(json(PHOTON)));
 });
 
 const FESTIVAL = `CASK BAR

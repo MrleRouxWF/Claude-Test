@@ -250,9 +250,10 @@ Then tap the sync button on Home (the circular arrows), or reopen the app.
   shown on a map, **except logs at Home, which store none**.
 - **Map lookups:** to find nearby pubs, the app sends your position, rounded to about 10 m, to free OpenStreetMap
   services: the public [Overpass API](https://wiki.openstreetmap.org/wiki/Overpass_API) and, when that’s slow or
-  down, [Photon](https://photon.komoot.io) (run by komoot) or the [Private.coffee](https://overpass.private.coffee)
-  Overpass server. Pick places by hand (or Home) if you’d rather it didn’t. These services are free and often busy:
-  if none answers, the app says which failed and you pick the place yourself.
+  down, [Photon](https://photon.komoot.io) (run by komoot). Pick places by hand (or Home) if you’d rather it didn’t.
+  These services are free and often busy: if neither answers, the app says why and you pick the place yourself.
+  The places they find (not your position) are kept on your phone for 90 days, so the list still has nearby pubs
+  the next time the services are down.
 - **Beer lists** are stored with the group’s data and visible only to the group. Pasting a list sends nothing anywhere
   else. The starter lists are part of the app itself.
 - **Open Food Facts:** only when you scan a barcode or tap *Search Open Food Facts*, your phone sends the barcode

@@ -65,11 +65,15 @@ Run all four checks before pushing. Look at the `--shots` screenshots after visu
 - **Pub auto-pick only when confident** (`rankCandidates`): within reach, and a clear margin over the runner-up, or
   you’re still where your last log was. Never override a place the user chose.
 - **Nearby places never depend on one server** (`fetchOsmPlaces` in `src/lib/venues.ts`). The free OpenStreetMap
-  services are unreliable (late 2026: overpass-api.de failing most requests; the Private.coffee mirror broken), so
-  sources are asked in turn (Overpass → Photon → mirror), the next one starts after a failure or 3 s, and the first
-  good answer wins. An Overpass `remark` with “runtime error” is a failure, not “nothing nearby”. Photon gives the
-  same OSM type/id, which is what venues match on. The e2e run mocks `/overpass/` and `/photon/`: this container
-  can’t reach them.
+  services are unreliable (late 2026: overpass-api.de turning most requests away with 502s), so sources are asked in
+  turn (Overpass → Photon), the next one starts after a failure or 3 s, and the first good answer wins. A source that
+  turned the query away (502/503/504, or no connection) is asked once more 2 s later; a 429 never is (asking again
+  gets a phone blocked). An Overpass `remark` with “runtime error” is a failure, not “nothing nearby”. Photon gives
+  the same OSM type/id, which is what venues match on. Private.coffee’s server (once overpass.kumi.systems) was
+  dropped in December 2026 after only ever sending unreadable answers: don’t add a server that hasn’t been tried from
+  a phone. Places found are kept on the phone for 90 days (`rememberPlaces`: places only, never the phone’s
+  position, because a home’s location is never saved) and listed when every service fails. The e2e run mocks
+  `/overpass/` and `/photon/`: this container can’t reach them.
 - **Open Food Facts is asked only on a tap** (`src/lib/off.ts`): its limits are about 10 searches and 15 product
   reads a minute per IP, and its docs say search isn’t for search-as-you-type. `searchOff` keeps a per-phone log and
   stops at 9 a minute. What it returns only prefills the new-beer form (`kind: 'new'`, same `log_beer` path, no schema

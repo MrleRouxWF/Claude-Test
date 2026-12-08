@@ -5,10 +5,16 @@ import {
   NoPlacesError,
   osmKind,
   overpassQuery,
+  overpassSource,
   parseOverpass,
   parsePhoton,
+  parsePlaceMemory,
+  photonSource,
   photonUrl,
+  placesNear,
   rankCandidates,
+  rememberPlaces,
+  searchRadius,
   type OsmPlace,
   type Position,
 } from '../../src/lib/venues';
@@ -211,34 +217,66 @@ describe('asking the map services', () => {
     expect(calls.map((c) => c.host)).toEqual(['overpass-api.de', 'photon.komoot.io']);
   });
 
-  it('when every service fails, says why for each', async () => {
+  it('asks a server that turned the query away once more, a moment later, and takes that answer', async () => {
     vi.useFakeTimers();
-    stubFetch({
-      'overpass-api.de': () => json({}, 502),
-      'photon.komoot.io': () => new TypeError('Load failed'),
-      'overpass.private.coffee': () => 'hang',
+    let asked = 0;
+    const calls = stubFetch({
+      'overpass-api.de': () => (++asked === 1 ? json({}, 502) : json({ elements: [crownEl] })),
+      'photon.komoot.io': () => 'hang',
     });
     const result = fetchOsmPlaces(here);
-    const check = expect(result).rejects.toEqual(
-      new NoPlacesError(['overpass-api.de: error 502', 'photon.komoot.io: couldn’t connect', 'overpass.private.coffee: no answer in time']),
-    );
-    await vi.advanceTimersByTimeAsync(12_000);
-    await check;
-    await expect(result).rejects.toHaveProperty('reasons', [
-      'overpass-api.de: error 502',
-      'photon.komoot.io: couldn’t connect',
-      'overpass.private.coffee: no answer in time',
-    ]);
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(calls.map((c) => c.host)).toEqual(['overpass-api.de', 'photon.komoot.io']); // the next one at once
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(result).resolves.toEqual([crown]);
+    expect(calls.map((c) => c.host)).toEqual(['overpass-api.de', 'photon.komoot.io', 'overpass-api.de']);
+    expect(calls[1].init.signal?.aborted).toBe(true);
   });
 
-  it('says a busy server is busy', async () => {
+  it('when every service fails, says why for each', async () => {
     vi.useFakeTimers();
-    stubFetch({ 'overpass-api.de': () => json({}, 429), 'photon.komoot.io': () => new Response('<html>', { status: 200 }), 'overpass.private.coffee': () => json({}, 504) });
-    await expect(fetchOsmPlaces(here)).rejects.toHaveProperty('reasons', [
+    let asked = 0;
+    const calls = stubFetch({
+      'overpass-api.de': () => json({}, 502),
+      'photon.komoot.io': () => new TypeError('Load failed'),
+      'slow.example': () => (++asked === 1 ? json({}, 503) : 'hang'),
+    });
+    const sources = [
+      overpassSource('overpass-api.de', 'https://overpass-api.de/api/interpreter'),
+      overpassSource('slow.example', 'https://slow.example/api/interpreter'),
+    ];
+    // the default sources: each turned away twice
+    const result = fetchOsmPlaces(here);
+    const check = expect(result).rejects.toEqual(new NoPlacesError(['overpass-api.de: error 502 (twice)', 'photon.komoot.io: couldn’t connect (twice)']));
+    await vi.advanceTimersByTimeAsync(2000);
+    await check;
+    expect(calls.map((c) => c.host)).toEqual(['overpass-api.de', 'photon.komoot.io', 'overpass-api.de', 'photon.komoot.io']);
+    // a second try that fails differently says both
+    const second = fetchOsmPlaces(here, undefined, sources);
+    const check2 = expect(second).rejects.toHaveProperty('reasons', ['overpass-api.de: error 502 (twice)', 'slow.example: error 503, then no answer in time']);
+    await vi.advanceTimersByTimeAsync(2000 + 12_000);
+    await check2;
+  });
+
+  it('doesn’t ask again after a rate limit, an unreadable answer or a query the server gave up on', async () => {
+    vi.useFakeTimers();
+    const calls = stubFetch({
+      'overpass-api.de': () => json({}, 429),
+      'photon.komoot.io': () => new Response('<html>', { status: 200 }),
+      'gave-up.example': () => json({ elements: [], remark: 'runtime error: Query run out of memory using about 64 MB of RAM.' }),
+    });
+    const sources = [
+      overpassSource('overpass-api.de', 'https://overpass-api.de/api/interpreter'),
+      photonSource('photon.komoot.io', 'https://photon.komoot.io/reverse'),
+      overpassSource('gave-up.example', 'https://gave-up.example/api/interpreter'),
+    ];
+    await expect(fetchOsmPlaces(here, undefined, sources)).rejects.toHaveProperty('reasons', [
       'overpass-api.de: busy (429)',
       'photon.komoot.io: unreadable answer',
-      'overpass.private.coffee: error 504',
+      'gave-up.example: gave up (busy)',
     ]);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(calls).toHaveLength(3);
   });
 
   it('stops asking when the log screen closes', async () => {
@@ -252,5 +290,70 @@ describe('asking the map services', () => {
     expect(calls[0].init.signal?.aborted).toBe(true);
     await vi.advanceTimersByTimeAsync(20_000);
     expect(calls).toHaveLength(1); // nothing else started
+  });
+
+  it('drops a second try that was waiting when the log screen closes', async () => {
+    vi.useFakeTimers();
+    const calls = stubFetch({ 'overpass-api.de': () => json({}, 502), 'photon.komoot.io': () => 'hang' });
+    const ctrl = new AbortController();
+    const result = fetchOsmPlaces(here, ctrl.signal);
+    const check = expect(result).rejects.toThrow(/abort/i);
+    await vi.advanceTimersByTimeAsync(500);
+    ctrl.abort();
+    await check;
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(calls.map((c) => c.host)).toEqual(['overpass-api.de', 'photon.komoot.io']);
+  });
+});
+
+describe('places remembered on the phone', () => {
+  const DAY = 24 * 3600_000;
+  const now = Date.parse('2027-01-08T21:00:00Z');
+  const here = at(20);
+
+  it('keeps the places, never where the phone was', () => {
+    const crown = osm('The Crown', 40);
+    const memory = rememberPlaces({}, [crown], now);
+    // the place and when it was last found: nothing else (rememberPlaces is never given the phone's position)
+    expect(Object.values(memory)).toEqual([{ ...crown, seen: now }]);
+  });
+
+  it('gives back the places within the search radius', () => {
+    const near = osm('Near', 200);
+    const edge = osm('Edge', searchRadius(here) - 5);
+    const far = osm('Far', searchRadius(here) + 50);
+    const memory = rememberPlaces({}, [near, edge, far], now);
+    expect(placesNear(memory, here, now).map((p) => p.name)).toEqual(['Near', 'Edge']);
+    // a poor fix looks wider, as a lookup would
+    expect(placesNear(memory, at(400), now).map((p) => p.name)).toEqual(['Near', 'Edge', 'Far']);
+  });
+
+  it('refreshes places found again, and forgets ones not seen for 90 days', () => {
+    const old = osm('Closed Down', 50);
+    const kept = osm('Still Open', 60);
+    let memory = rememberPlaces({}, [old, kept], now - 91 * DAY);
+    memory = rememberPlaces(memory, [{ ...kept, name: 'Still Open (renamed)' }], now - 2 * DAY);
+    expect(placesNear(memory, here, now).map((p) => p.name)).toEqual(['Still Open (renamed)']);
+    expect(Object.keys(rememberPlaces(memory, [], now))).toEqual([`node/${kept.osm_id}`]);
+  });
+
+  it('ignores anything stored that isn’t a whole place', () => {
+    const crown = { ...osm('The Crown', 40), seen: now };
+    const stored = JSON.stringify({ a: crown, b: null, c: { ...crown, lat: 'x' }, d: { name: 'No id' }, e: 7 });
+    expect(parsePlaceMemory(stored)).toEqual({ a: crown });
+    expect(parsePlaceMemory('not json')).toEqual({});
+    expect(parsePlaceMemory('[1,2]')).toEqual({});
+    expect(parsePlaceMemory(null)).toEqual({});
+    expect(placesNear(parsePlaceMemory(stored), here, now).map((p) => p.name)).toEqual(['The Crown']);
+  });
+
+  it('keeps the 1,500 seen most recently', () => {
+    const many = Array.from({ length: 1600 }, (_, i) => osm(`Pub ${i}`, 10));
+    let memory = rememberPlaces({}, many.slice(0, 100), now - DAY);
+    memory = rememberPlaces(memory, many.slice(100), now);
+    const names = Object.values(memory).map((p) => p.name);
+    expect(names).toHaveLength(1500);
+    expect(names).not.toContain('Pub 99');
+    expect(names).toContain('Pub 1599');
   });
 });

@@ -116,8 +116,19 @@ export function parseOverpass(json: OverpassAnswer): OsmPlace[] {
 
 // ---------------------------------------------------------------- photon
 
-/** A source that answered, but not usefully. The message is for people. */
-class SourceFailure extends Error {}
+/**
+ * A source that answered, but not usefully. The message is for people.
+ * `again`: it was turned away at the door (busy, or the connection dropped),
+ * so one more try a moment later is worth it.
+ */
+class SourceFailure extends Error {
+  constructor(
+    message: string,
+    readonly again = false,
+  ) {
+    super(message);
+  }
+}
 
 // Photon (komoot's search over OpenStreetMap) files each place under one main
 // tag. These are the ones the Overpass query asks for.
@@ -189,7 +200,9 @@ export function parsePhoton(json: unknown): OsmPlace[] {
 // Nearby places come from OpenStreetMap through free public services, none of
 // which needs a key. They are often overloaded (in late 2026 the main Overpass
 // server failed most requests for weeks), so the app never relies on one: see
-// fetchOsmPlaces.
+// fetchOsmPlaces. Private.coffee's Overpass server (formerly
+// overpass.kumi.systems) was dropped in December 2026: asked from the app, it
+// only ever sent back something that wasn't an Overpass answer.
 export interface PlaceSource {
   /** shown with the reason when every source fails */
   name: string;
@@ -204,9 +217,12 @@ async function getJson(url: string, init: RequestInit & { signal: AbortSignal })
     res = await fetch(url, init);
   } catch (e) {
     if (init.signal.aborted) throw e;
-    throw new SourceFailure('couldn’t connect');
+    throw new SourceFailure('couldn’t connect', true);
   }
-  if (!res.ok) throw new SourceFailure(res.status === 429 ? 'busy (429)' : `error ${res.status}`);
+  // 502/503/504: the server turned the query away without running it (Overpass
+  // does this when every slot is taken), so a second try soon often gets in.
+  // 429 is a rate limit: asking again quickly only gets a phone blocked.
+  if (!res.ok) throw new SourceFailure(res.status === 429 ? 'busy (429)' : `error ${res.status}`, [502, 503, 504].includes(res.status));
   try {
     return await res.json();
   } catch (e) {
@@ -244,10 +260,14 @@ export function photonSource(name: string, url: string): PlaceSource {
 export const PLACE_SOURCES: PlaceSource[] = [
   overpassSource('overpass-api.de', 'https://overpass-api.de/api/interpreter'),
   photonSource('photon.komoot.io', 'https://photon.komoot.io/reverse'),
-  overpassSource('overpass.private.coffee', 'https://overpass.private.coffee/api/interpreter'),
 ];
 
-/** Every source failed. `reasons` has one line per source, e.g. "overpass-api.de: error 502". */
+/** How far around the phone to look: wider when the fix is poor. */
+export function searchRadius(pos: Position): number {
+  return Math.min(Math.max(250, pos.accuracy + 100), 800);
+}
+
+/** Every source failed. `reasons` has one line per source, e.g. "overpass-api.de: error 502 (twice)". */
 export class NoPlacesError extends Error {
   constructor(readonly reasons: string[]) {
     super(`No map service answered (${reasons.join('; ')})`);
@@ -257,24 +277,34 @@ export class NoPlacesError extends Error {
 
 /**
  * Nearby places from whichever source answers first. Sources are asked in
- * order: the next one starts as soon as one fails, or alongside it once it has
- * had `hedgeMs` without answering. The first good answer wins and stops the
- * rest; if none comes, the error says why for each source.
+ * order: the next one starts as soon as nothing else is still trying, or
+ * alongside a slow one once it has had `hedgeMs`. A source that turned the
+ * query away (see SourceFailure) is asked once more `retryMs` later, while the
+ * others carry on. The first good answer wins and stops the rest; if none
+ * comes, the error says why for each source.
  */
-export function fetchOsmPlaces(pos: Position, signal?: AbortSignal, sources = PLACE_SOURCES, hedgeMs = 3000): Promise<OsmPlace[]> {
-  const radius = Math.min(Math.max(250, pos.accuracy + 100), 800);
+export function fetchOsmPlaces(
+  pos: Position,
+  signal?: AbortSignal,
+  sources = PLACE_SOURCES,
+  hedgeMs = 3000,
+  retryMs = 2000,
+): Promise<OsmPlace[]> {
+  const radius = searchRadius(pos);
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
     const running = new Set<AbortController>();
+    const retries = new Set<ReturnType<typeof setTimeout>>();
+    const firstWhy: string[] = [];
     const reasons: string[] = [];
-    let started = 0;
-    let failed = 0;
+    let next = 0; // the first source not yet asked
     let settled = false;
     let hedge: ReturnType<typeof setTimeout> | undefined;
 
     function settle() {
       settled = true;
       clearTimeout(hedge);
+      for (const t of retries) clearTimeout(t);
       signal?.removeEventListener('abort', onAbort);
       for (const c of running) c.abort();
     }
@@ -283,10 +313,7 @@ export function fetchOsmPlaces(pos: Position, signal?: AbortSignal, sources = PL
       settle();
       reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'));
     }
-    function startNext() {
-      clearTimeout(hedge);
-      if (settled || started >= sources.length) return;
-      const i = started++;
+    function ask(i: number, again: boolean) {
       const source = sources[i];
       const ctrl = new AbortController();
       running.add(ctrl);
@@ -305,23 +332,113 @@ export function fetchOsmPlaces(pos: Position, signal?: AbortSignal, sources = PL
         (e: unknown) => {
           done();
           if (settled) return;
-          const why = ctrl.signal.aborted ? 'no answer in time' : e instanceof SourceFailure ? e.message : 'unexpected answer';
-          reasons[i] = `${source.name}: ${why}`;
-          failed++;
-          if (failed === sources.length) {
+          const timedOut = ctrl.signal.aborted;
+          const why = timedOut ? 'no answer in time' : e instanceof SourceFailure ? e.message : 'unexpected answer';
+          if (!again) firstWhy[i] = why;
+          const told = !again ? why : why === firstWhy[i] ? `${why} (twice)` : `${firstWhy[i]}, then ${why}`;
+          reasons[i] = `${source.name}: ${told}`;
+          if (!again && !timedOut && e instanceof SourceFailure && e.again) {
+            const t = setTimeout(() => {
+              retries.delete(t);
+              if (!settled) ask(i, true);
+            }, retryMs);
+            retries.add(t);
+          }
+          if (!running.size) startNext(); // nothing else is still trying
+          if (!running.size && !retries.size) {
             settle();
-            reject(new NoPlacesError(reasons));
-          } else if (failed === started) {
-            startNext(); // nothing else is still trying
+            reject(new NoPlacesError(reasons.filter(Boolean)));
           }
         },
       );
-      if (started < sources.length) hedge = setTimeout(startNext, hedgeMs);
+    }
+    function startNext() {
+      clearTimeout(hedge);
+      if (settled || next >= sources.length) return;
+      ask(next++, false);
+      if (next < sources.length) hedge = setTimeout(startNext, hedgeMs);
     }
 
     signal?.addEventListener('abort', onAbort);
     startNext();
   });
+}
+
+// ---------------------------------------------------------------- remembered places
+
+// Places the map services found are kept on this phone, so that when every
+// service fails the place sheet still lists the pubs found near there before.
+// Only the places are kept (where the pubs are), never where the phone was:
+// the app promises a home's location is never saved.
+const PLACE_MEMORY = 'beer1000-places';
+const KEEP_MS = 90 * 24 * 3600_000;
+const KEEP_MAX = 1500;
+
+export type PlaceMemory = Record<string, OsmPlace & { seen: number }>;
+
+const placeKey = (p: OsmPlace) => `${p.osm_type}/${p.osm_id}`;
+
+/** `memory` with `found` added (or refreshed), minus places not seen for 90 days; the most recently seen 1,500 at most. */
+export function rememberPlaces(memory: PlaceMemory, found: OsmPlace[], now: number): PlaceMemory {
+  const all: PlaceMemory = { ...memory };
+  for (const p of found) all[placeKey(p)] = { ...p, seen: now };
+  const kept = Object.entries(all)
+    .filter(([, p]) => now - p.seen <= KEEP_MS)
+    .sort((a, b) => b[1].seen - a[1].seen)
+    .slice(0, KEEP_MAX);
+  return Object.fromEntries(kept);
+}
+
+/** Remembered places within the search radius of `pos`. */
+export function placesNear(memory: PlaceMemory, pos: Position, now: number): OsmPlace[] {
+  const radius = searchRadius(pos);
+  const out: OsmPlace[] = [];
+  for (const { seen, ...place } of Object.values(memory)) {
+    if (now - seen <= KEEP_MS && haversine(pos.lat, pos.lng, place.lat, place.lng) <= radius) out.push(place);
+  }
+  return out;
+}
+
+/** What was stored, minus anything that isn't a whole place (so a bad entry can't break the place sheet). */
+export function parsePlaceMemory(raw: string | null): PlaceMemory {
+  let v: unknown;
+  try {
+    v = JSON.parse(raw ?? '{}');
+  } catch {
+    return {};
+  }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+  const whole = (p: unknown): p is OsmPlace & { seen: number } => {
+    const q = p as Partial<OsmPlace & { seen: number }> | null;
+    return (
+      !!q &&
+      typeof q === 'object' &&
+      ['node', 'way', 'relation'].includes(q.osm_type as string) &&
+      typeof q.osm_id === 'number' &&
+      typeof q.name === 'string' &&
+      typeof q.kind === 'string' &&
+      Number.isFinite(q.lat) &&
+      Number.isFinite(q.lng) &&
+      Number.isFinite(q.seen)
+    );
+  };
+  return Object.fromEntries(Object.entries(v).filter(([, p]) => whole(p))) as PlaceMemory;
+}
+
+export function loadPlaceMemory(): PlaceMemory {
+  try {
+    return parsePlaceMemory(localStorage.getItem(PLACE_MEMORY));
+  } catch {
+    return {}; // no storage (private mode)
+  }
+}
+
+export function savePlaceMemory(memory: PlaceMemory): void {
+  try {
+    localStorage.setItem(PLACE_MEMORY, JSON.stringify(memory));
+  } catch {
+    /* storage full or private mode: the sheet just has less to show offline */
+  }
 }
 
 const KIND_PENALTY: Record<VenueKind, number> = {

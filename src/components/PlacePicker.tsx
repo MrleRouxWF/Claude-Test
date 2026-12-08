@@ -139,12 +139,14 @@ interface SheetProps {
   osm: OsmState;
   /** why the map lookup failed, one reason per service */
   osmWhy?: string | null;
+  /** the lookup failed, and the list has places this phone found near here before */
+  remembered?: boolean;
   onRetry: () => void;
   onPick: (p: PlaceChoice) => void;
   onClose: () => void;
 }
 
-export function PlaceSheet({ value, candidates, venues, loc, osm, osmWhy, onRetry, onPick, onClose }: SheetProps) {
+export function PlaceSheet({ value, candidates, venues, loc, osm, osmWhy, remembered, onRetry, onPick, onClose }: SheetProps) {
   const [custom, setCustom] = useState(false);
   const [name, setName] = useState('');
   const [kind, setKind] = useState<VenueKind>('pub');
@@ -174,7 +176,12 @@ export function PlaceSheet({ value, candidates, venues, loc, osm, osmWhy, onRetr
         )}
         {osm === 'error' && (
           <Banner kind="warn">
-            <div>Couldn’t load nearby places: no signal, or the free map services are busy. Places your group has used still show.</div>
+            <div>
+              Couldn’t load nearby places: no signal, or the free map services are busy.{' '}
+              {remembered
+                ? 'Showing places this phone found here before, and places your group has used.'
+                : 'Places your group has used still show.'}
+            </div>
             {osmWhy && (
               <div className="small" style={{ marginTop: 6, overflowWrap: 'anywhere' }}>
                 {osmWhy}
