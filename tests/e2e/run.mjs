@@ -639,7 +639,7 @@ await step('starter lists come with the app: look through one, and log from it',
   await page.goto(`${site.url}/#/lists`);
   await page.reload();
   const starter = page.getByLabel('Starter lists');
-  await starter.getByRole('link', { name: /^Cask classics.*87 beers/ }).waitFor();
+  await starter.getByRole('link', { name: /^Cask classics.*86 beers/ }).waitFor();
   assert.equal(await starter.locator('.item').count(), 6);
   if (SHOTS) await page.screenshot({ path: shot('starter-lists.png'), fullPage: true, style: WHOLE });
   // readable with no signal: it comes with the app
@@ -663,7 +663,7 @@ await step('starter lists come with the app: look through one, and log from it',
   await expectToast(page, /logged/);
   // back on the list: Landlord is no longer new
   await page.getByRole('heading', { name: 'Cask classics' }).waitFor();
-  await page.getByRole('button', { name: 'All (87)' }).click();
+  await page.getByRole('button', { name: 'All (86)' }).click();
   await page.getByLabel('Search this list').fill('landlord');
   await page.getByRole('button', { name: /^Landlord.*You’ve had it/ }).waitFor();
   await eventually(`select b.brewery, b.style, b.abv::float from public.logs l join public.beers b on b.id = l.beer_id where b.name = 'Landlord'`, [

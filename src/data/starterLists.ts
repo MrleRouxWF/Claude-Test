@@ -3,7 +3,10 @@
 // even with no signal. They're read-only and never stored in the database.
 //
 // Put together from general knowledge, not an official source, as of late
-// 2026: some beers will have changed or stopped. Names are as usually seen
+// 2026: some beers will have changed or stopped. In December 2026 the likeliest
+// casualties were checked against trade news, and beers from closed breweries
+// (Magic Rock, Fourpure) or that seem to have stopped (Dead Pony Club, Yakima
+// Red, cask Chiswick Bitter) were taken out. Names are as usually seen
 // on the pump clip or can. ABV is given only where it's well established;
 // it's left empty where cask and bottle differ or it isn't certain, so
 // whoever logs the beer fills it in from the pump clip.
@@ -34,7 +37,6 @@ Fuller's | London Pride | Best Bitter | 4.1
 Fuller's | ESB | ESB | 5.5
 Fuller's | Oliver's Island | Golden Ale | 4.5
 Fuller's | Seafarers | Bitter | 3.6
-Fuller's | Chiswick Bitter | Bitter | 3.5
 St Austell | Tribute | Pale Ale | 4.2
 St Austell | Proper Job | IPA | 4.5
 St Austell | HSD | ESB | 5.0
@@ -130,7 +132,6 @@ BrewDog | Punk IPA | IPA | 5.4
 BrewDog | Hazy Jane | Hazy IPA | 5.0
 BrewDog | Lost Lager | Pilsner | 4.5
 BrewDog | Elvis Juice | IPA | 6.5
-BrewDog | Dead Pony Club | Pale Ale | 3.8
 BrewDog | Wingman | Session IPA | 4.3
 Beavertown | Neck Oil | Session IPA | 4.3
 Beavertown | Gamma Ray | Pale Ale | 5.4
@@ -141,8 +142,6 @@ Camden Town | Pale Ale | Pale Ale | 4.0
 Northern Monk | Faith | Pale Ale | 5.4
 Northern Monk | New World IPA | IPA | 6.2
 Northern Monk | Eternal | Session IPA | 4.1
-Magic Rock | High Wire | Pale Ale | 5.5
-Magic Rock | Cannonball | IPA | 7.4
 Buxton | Axe Edge | IPA | 6.8
 Buxton | Moor Top | Pale Ale | 3.6
 Buxton | SPA | Pale Ale | 4.1
@@ -159,8 +158,6 @@ Tiny Rebel | Cwtch | Red Ale | 4.6
 Tiny Rebel | Clwb Tropicana | IPA | 5.5
 Vocation | Heart & Soul | Session IPA | 4.4
 Vocation | Life & Death | IPA | 6.5
-Fourpure | Shape Shifter | West Coast IPA | 6.4
-Fourpure | Pils | Pilsner | 4.7
 Five Points | Pale | Pale Ale | 4.4
 Five Points | Railway Porter | Porter | 4.8
 The Kernel | Table Beer | Pale Ale |
@@ -183,7 +180,6 @@ Cromarty | Happy Chappy | Golden Ale | 4.1
 Burning Sky | Plateau | Pale Ale | 3.5
 Meantime | London Lager | Lager | 4.5
 Meantime | London Pale Ale | Pale Ale | 4.3
-Meantime | Yakima Red | Red Ale | 4.1
 Bristol Beer Factory | Southville Hop | IPA | 6.5
 `,
   },
