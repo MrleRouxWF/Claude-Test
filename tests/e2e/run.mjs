@@ -410,6 +410,8 @@ await step('a near-duplicate is caught, and duplicates can be merged', async () 
   await A.page.getByRole('button', { name: /Add .Tabel Beer. as a new beer/ }).click();
   await A.page.getByLabel('Brewery').fill('Kernel Brewery');
   await A.page.getByText('Is it one of these?').waitFor();
+  // typed by the person: a new beer stays the main button
+  assert.match(await A.page.getByRole('button', { name: 'No, it’s a different beer' }).getAttribute('class'), /\bprimary\b/);
   await A.page.getByRole('button', { name: 'No, it’s a different beer' }).click();
   await pickRating(A.page, 7);
   await photo(A.page, 30);
@@ -785,7 +787,11 @@ await step('a scanned can close to a beer logged from a list asks first, then is
   await page.getByText('From Open Food Facts · barcode 5012345678917. Check it against the can or pump clip.').waitFor({ timeout: 20_000 });
   assert.equal(await page.getByLabel('Beer name').inputValue(), 'Jaipur IPA');
   if (SHOTS) await page.screenshot({ path: shot('off-near-list.png'), fullPage: true, style: QUIET });
-  await page.locator('.banner', { hasText: 'Is it one of these?' }).getByRole('button', { name: 'Jaipur · Thornbridge' }).click();
+  // read off a can, so the group’s beer is the main button and a new beer the second choice
+  const match = page.locator('.banner', { hasText: 'Is it one of these?' }).getByRole('button', { name: 'Jaipur · Thornbridge' });
+  assert.match(await match.getAttribute('class'), /\bprimary\b/);
+  assert.doesNotMatch(await page.getByRole('button', { name: 'No, it’s a different beer' }).getAttribute('class'), /\bprimary\b/);
+  await match.click();
   await page.locator('.picked', { hasText: 'You’ve had it' }).waitFor();
   assert.equal(await page.locator('.picked .ellipsis').first().innerText(), 'Jaipur');
   // the next scan of that can on this phone is the group’s Jaipur straight away
