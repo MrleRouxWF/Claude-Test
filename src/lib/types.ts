@@ -154,6 +154,36 @@ export interface OutboxItem {
   created?: boolean;
 }
 
+// ---- beer lists (supabase/migrations/0002_beer_lists.sql) -------------
+
+export interface ListItem {
+  pos: number;
+  name: string;
+  brewery: string;
+  style: string | null;
+  abv: number | null;
+  beer_key: string;
+}
+
+export interface BeerList {
+  id: string;
+  name: string;
+  note: string | null;
+  item_count: number;
+  created_by: string | null;
+  updated_by: string | null;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+  items: ListItem[];
+}
+
+export interface ListsAnswer {
+  server_time: string;
+  full: boolean;
+  lists: BeerList[];
+}
+
 export interface DataState {
   settings: Settings | null;
   profiles: Record<string, Profile>;
@@ -162,6 +192,10 @@ export interface DataState {
   logs: Record<string, Log>;
   serverTime: string | null;
   userId: string | null;
+  lists: Record<string, BeerList>;
+  listsTime: string | null;
+  /** the database doesn't have lists yet (migration 0002 not applied) */
+  listsOff: boolean;
 }
 
 export const emptyData = (userId: string | null = null): DataState => ({
@@ -172,4 +206,7 @@ export const emptyData = (userId: string | null = null): DataState => ({
   logs: {},
   serverTime: null,
   userId,
+  lists: {},
+  listsTime: null,
+  listsOff: false,
 });

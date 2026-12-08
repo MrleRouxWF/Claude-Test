@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
+import { starterList, starterLists } from './starter';
 import { computeStats, currentSeason, type Season, type Stats } from './stats';
-import { useView, type View } from './store';
+import { useApp, useView, type View } from './store';
+import type { BeerList } from './types';
 
 /** Stats for a season over everything on this phone (synced + still uploading). */
 export function useStats(season?: Season): { view: View; stats: Stats | null; season: Season } {
@@ -76,4 +78,20 @@ export function useLocal<T>(key: string, initial: T): [T, (v: T) => void] {
     }
   };
   return [value, set];
+}
+
+/** The group's own lists (newest change first), and the starter lists that come with the app. */
+export function useAllLists(): { own: BeerList[]; starter: BeerList[]; all: BeerList[] } {
+  const lists = useApp((s) => s.data.lists);
+  return useMemo(() => {
+    const own = Object.values(lists).sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+    const starter = starterLists();
+    return { own, starter, all: [...own, ...starter] };
+  }, [lists]);
+}
+
+/** A list by id: one of the group's, or a starter list. */
+export function useList(id: string): BeerList | undefined {
+  const own = useApp((s) => s.data.lists[id]);
+  return own ?? starterList(id);
 }

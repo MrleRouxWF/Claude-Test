@@ -8,6 +8,7 @@ import { AuthScreen, NotConfigured } from './screens/AuthScreen';
 import { BeerScreen } from './screens/BeerScreen';
 import { BeersScreen } from './screens/BeersScreen';
 import { HomeScreen } from './screens/HomeScreen';
+import { ListEditScreen, ListScreen, ListsScreen } from './screens/ListsScreen';
 import { LogScreen } from './screens/LogScreen';
 import { MeScreen } from './screens/MeScreen';
 import { PersonScreen } from './screens/PersonScreen';
@@ -50,7 +51,7 @@ const TABS: Array<{ path: string; label: string; icon: IconName }> = [
 function Shell() {
   const route = useRoute();
   const updateReady = useApp((s) => s.updateReady);
-  const [first, id] = route.parts;
+  const [first, id, sub] = route.parts;
   const fullScreen = first === 'log' || first === 'edit';
 
   let screen;
@@ -70,6 +71,12 @@ function Shell() {
     case 'beer':
       screen = <BeerScreen key={id} id={id} />;
       break;
+    case 'lists':
+      screen = id === 'new' ? <ListEditScreen key="new" /> : <ListsScreen />;
+      break;
+    case 'list':
+      screen = sub === 'edit' ? <ListEditScreen key={`edit-${id}`} id={id} /> : <ListScreen key={id} id={id} />;
+      break;
     case 'place':
       screen = <PlaceScreen key={id} id={id} />;
       break;
@@ -86,7 +93,7 @@ function Shell() {
       screen = <HomeScreen />;
   }
 
-  const active = first === 'beer' ? '/beers' : first === 'place' || first === 'person' ? '/stats' : `/${first ?? ''}`;
+  const active = ['beer', 'lists', 'list'].includes(first) ? '/beers' : first === 'place' || first === 'person' ? '/stats' : `/${first ?? ''}`;
   return (
     <>
       <main className="app" style={fullScreen ? { paddingBottom: 'calc(var(--safe-b) + 24px)' } : undefined}>

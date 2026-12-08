@@ -5,7 +5,7 @@
 import { sb } from './config';
 import * as idb from './db';
 import { getState, setState, subscribe, toast } from './store';
-import type { Beer, DataState, LogBundle, LogPayload, OutboxItem, Profile, Settings, Snapshot, Venue } from './types';
+import type { Beer, BeerList, DataState, ListsAnswer, LogBundle, LogPayload, OutboxItem, Profile, Settings, Snapshot, Venue } from './types';
 import { emptyData } from './types';
 
 class TransientError extends Error {}
@@ -51,7 +51,8 @@ subscribe(() => {
 
 export async function loadLocal(userId: string) {
   const [data, outbox] = await Promise.all([idb.loadData(), idb.loadOutbox()]);
-  const mine = data && data.userId === userId ? data : emptyData(userId);
+  // data saved by an older version lacks newer fields (lists)
+  const mine = data && data.userId === userId ? { ...emptyData(userId), ...data } : emptyData(userId);
   setState({ data: mine, outbox: outbox.filter((o) => o.userId === userId) });
 }
 
@@ -66,6 +67,10 @@ export function applySnapshot(snap: Snapshot) {
     const base = snap.full ? emptyData(s.userId) : s.data;
     const data: DataState = {
       ...base,
+      // lists come from get_lists, not the snapshot
+      lists: s.data.lists,
+      listsTime: s.data.listsTime,
+      listsOff: s.data.listsOff,
       settings: snap.settings,
       profiles: Object.fromEntries(snap.profiles.map((p) => [p.id, p])),
       beers: { ...base.beers },
@@ -226,6 +231,68 @@ export function flushOutbox(): Promise<void> {
 export async function syncNow(full = false) {
   await flushOutbox();
   await pull(full);
+  await pullLists(full);
+}
+
+// ------------------------------------------------------------ beer lists
+
+let pullingLists: Promise<void> | null = null;
+
+/**
+ * Lists arrive separately from the snapshot (migration 0002). A database
+ * without them answers 404, and the app says lists aren't switched on.
+ */
+export function pullLists(full = false): Promise<void> {
+  if (pullingLists) return pullingLists;
+  pullingLists = (async () => {
+    const { listsTime } = getState().data;
+    const since = !full && listsTime ? new Date(Date.parse(listsTime) - PULL_OVERLAP_MS).toISOString() : null;
+    const res = (await sb().rpc('get_lists', since ? { p_since: since } : {})) as unknown as RpcResult<ListsAnswer>;
+    if (res.error) {
+      const missing = res.status === 404 || res.error.code === 'PGRST202' || res.error.code === '42883';
+      if (missing) setState((s) => ({ data: { ...s.data, listsOff: true } }));
+      return; // no signal or a hiccup: keep the lists this phone has
+    }
+    const answer = res.data!;
+    setState((s) => {
+      const lists = answer.full ? {} : { ...s.data.lists };
+      for (const l of answer.lists) {
+        if (l.deleted_at) delete lists[l.id];
+        else lists[l.id] = l;
+      }
+      return { data: { ...s.data, lists, listsTime: answer.server_time, listsOff: false } };
+    });
+  })()
+    .catch(() => {
+      /* offline */
+    })
+    .finally(() => {
+      pullingLists = null;
+    });
+  return pullingLists;
+}
+
+export interface ListDraft {
+  id: string;
+  name: string;
+  note: string | null;
+  items: Array<{ name: string; brewery: string; style: string | null; abv: number | null }>;
+}
+
+/** Saving a list needs signal (it's planning, done before the pub). */
+export async function saveList(draft: ListDraft): Promise<BeerList> {
+  const list = await call<BeerList>('save_beer_list', { p: draft });
+  setState((s) => ({ data: { ...s.data, lists: { ...s.data.lists, [list.id]: list } } }));
+  return list;
+}
+
+export async function deleteList(id: string): Promise<void> {
+  await call('delete_beer_list', { p_id: id });
+  setState((s) => {
+    const lists = { ...s.data.lists };
+    delete lists[id];
+    return { data: { ...s.data, lists } };
+  });
 }
 
 export async function enqueue(item: OutboxItem) {

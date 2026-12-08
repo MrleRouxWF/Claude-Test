@@ -4,7 +4,7 @@ import { beerKey, breweryKey, normText } from './normalize';
 import type { Beer } from './types';
 
 /** pg_trgm-style trigrams: each word padded with two spaces in front, one behind. */
-function trigrams(s: string): Set<string> {
+export function trigrams(s: string): Set<string> {
   const out = new Set<string>();
   for (const word of s.split(' ')) {
     if (!word) continue;

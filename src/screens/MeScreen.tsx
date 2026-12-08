@@ -5,7 +5,7 @@ import { download, logsCsv } from '../lib/csv';
 import { int, plural, timeAgo } from '../lib/format';
 import { changePassword } from '../lib/session';
 import { setTheme, toast, useApp, useView, type Theme } from '../lib/store';
-import { discardPending, errorText, pull, retryFailed, signOutEverywhere, updateProfile, updateSettings } from '../lib/sync';
+import { discardPending, errorText, pull, pullLists, retryFailed, signOutEverywhere, updateProfile, updateSettings } from '../lib/sync';
 import { addDays, calendarDayKey, localParts } from '../lib/time';
 import type { OutboxItem, Settings } from '../lib/types';
 
@@ -55,7 +55,7 @@ export function MeScreen() {
             disabled={resyncing}
             onClick={async () => {
               setResyncing(true);
-              await pull(true);
+              await Promise.all([pull(true), pullLists(true)]);
               setResyncing(false);
               toast('Reloaded from the server', 'good');
             }}

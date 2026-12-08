@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BeerPicker, choiceAbv, choiceStyle, type BeerChoice } from '../components/BeerPicker';
+import { BeerPicker, choiceAbv, choiceStyle, fromListItem, type BeerChoice, type Prefill } from '../components/BeerPicker';
 import { Banner, Confirm, Topbar, useSignedUrl } from '../components/common';
 import { Icon } from '../components/Icon';
 import {
@@ -13,11 +13,12 @@ import {
   type PlaceChoice,
 } from '../components/PlacePicker';
 import { clockTime, money } from '../lib/format';
-import { useLocal } from '../lib/hooks';
+import { useAllLists, useLocal } from '../lib/hooks';
 import { compressPhoto, type Compressed } from '../lib/photos';
-import { back, replace } from '../lib/router';
+import { back, replace, useRoute } from '../lib/router';
+import { starterList } from '../lib/starter';
 import { computeStats, currentSeason, INELIGIBLE_TEXT, previewLog, ruleCheck } from '../lib/stats';
-import { getState, liveBeer, toast, useView, type View } from '../lib/store';
+import { getState, liveBeer, toast, useApp, useView, type View } from '../lib/store';
 import { MEASURES } from '../lib/styles';
 import { deleteLog, discardPending, enqueue, errorText, saveLogEdit, type LogFields } from '../lib/sync';
 import { fromLocalInputValue, toLocalInputValue } from '../lib/time';
@@ -88,11 +89,25 @@ export function LogScreen({ editId }: { editId?: string }) {
   const [lastMeasure, setLastMeasure] = useLocal('last-measure', 'pint');
   const [lastServe, setLastServe] = useLocal<Serve | null>('last-serve', null);
 
+  // opened from a list (#/log?list=…&item=…): start with that beer
+  const lists = useApp((s) => s.data.lists);
+  const { all: allLists } = useAllLists();
+  const { query } = useRoute();
+  const [fromList] = useState(() => {
+    const listId = query.get('list') ?? '';
+    const list = !editId ? (lists[listId] ?? starterList(listId)) : undefined;
+    const item = list?.items.find((i) => i.pos === Number(query.get('item')));
+    if (!list || !item) return null;
+    const have = Object.values(view.beers).find((b) => !b.merged_into && b.beer_key === item.beer_key);
+    return { list, beer: have ?? null, start: have ? null : fromListItem(item, list) };
+  });
+  const startWith: Prefill | null = fromList?.start ?? null;
+
   const [form, setForm] = useState<Form>(() =>
     editing
       ? formFromLog(editing, view)
       : {
-          beer: null,
+          beer: fromList?.beer ? { kind: 'existing', beer: fromList.beer } : null,
           rating: null,
           measure: lastMeasure,
           customMl: '',
@@ -300,7 +315,7 @@ export function LogScreen({ editId }: { editId?: string }) {
       else if (outcome?.kind === 'personal') toast(`New for you. Logged!${tail}`, 'good');
       else if (outcome?.kind === 'ineligible' && reason) toast(`Logged, but it won’t count (${INELIGIBLE_TEXT[reason]}).${tail}`, 'info', 5000);
       else toast(`Logged.${tail}`, 'good');
-      replace('/');
+      replace(fromList ? `/list/${fromList.list.id}` : '/');
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -389,6 +404,8 @@ export function LogScreen({ editId }: { editId?: string }) {
         <section>
           <h2 style={{ marginBottom: 8 }}>Beer</h2>
           <BeerPicker
+            lists={allLists}
+            start={startWith}
             value={form.beer}
             onChange={(beer) => set({ beer })}
             beers={view.beers}

@@ -10,6 +10,9 @@ then). The README is the user-facing guide; this file is for working on the code
   `public/app-config.json`. It was set up through the Supabase connector (MCP): it runs SQL but can’t change auth
   settings, so “Confirm email” was switched off by hand in the dashboard. This repo’s cloud environment couldn’t
   reach `*.supabase.co` or `api.supabase.com` (network policy).
+- **Migrations `0001_init.sql` and `0002_beer_lists.sql` are both live** (0002 since 8 December 2026, through the
+  connector, checked function by function against a local load). On a project without 0002 the app gets a 404 from
+  `get_lists` and shows “Lists aren’t switched on yet” (`listsOff`).
 - Use the publishable key (`sb_publishable_…`), never the legacy `anon` JWT: Supabase retires legacy keys at the end
   of 2026.
 - Security Advisor’s “SECURITY DEFINER function executable” warnings are by design (each public function calls
@@ -39,13 +42,21 @@ Run all four checks before pushing. Look at the `--shots` screenshots after visu
 - **Beer identity** = `brewery_key|norm_text(name)`. `src/lib/normalize.ts` mirrors `private.norm_text`,
   `private.brewery_key` and `private.beer_key` in the migration exactly; change both together (tests/db compares them).
 - **Writes only through SECURITY DEFINER functions** (`log_beer`, `update_log`, `delete_log`, `update_beer`,
-  `merge_beers`, `update_venue`, `update_profile`, `update_settings`). API roles get `select` only, and RLS limits
+  `merge_beers`, `update_venue`, `update_profile`, `update_settings`, `save_beer_list`, `delete_beer_list`). API roles get `select` only, and RLS limits
   reads to members. Sign-up is gated by a trigger on `auth.users` (invite code in `private.app_config` + member cap).
 - **Log ids come from the phone** so retries can’t duplicate. Beer/venue details always travel with ids so things
   created offline still resolve (`resolve_beer`, `resolve_venue`).
 - **Offline outbox** (`src/lib/sync.ts`): items carry `rev` (bumped per edit) and `created` (already on the server →
   send `update_log`). Photo paths change per revision (`<uid>/<id>-r<rev>.jpg`). An edit made during an upload is
   re-sent, never dropped. Deleting is online-only.
+- **Beer lists never touch `public.beers`** (`0002`): an item becomes a beer only when someone logs it, so lists can’t
+  change the count. Items are matched to beers by `beer_key`. Lists sync through their own RPC, `get_lists` (not
+  `get_snapshot`, so `0001` stays untouched and a missing `0002` is detectable); a full snapshot must keep
+  `lists`/`listsTime`. Saving replaces the whole list and needs signal; reading works offline.
+- **Starter lists** (`src/data/starterLists.ts`, read by `src/lib/starter.ts`) live only in the app: ids
+  `starter-<slug>`, read-only, never sent to `save_beer_list`. Lines are strict (`Brewery | Beer | Style | ABV`) and
+  `tests/unit/starter.test.ts` checks every one: valid styles, no beer twice across lists, one spelling per brewery,
+  alcohol-free beers carry an ABV. Written from general knowledge: leave ABV empty unless it’s well established.
 - **Rules are applied by the app** from the `settings` row (`ruleCheck` in `stats.ts`); raw logs never change when
   rules do. Settings lock at `starts_at` (enforced in `update_settings`).
 - **Stats are pure functions** of synced data + pending logs, in `settings.timezone` (Europe/London). A beer day runs
@@ -59,10 +70,17 @@ Run all four checks before pushing. Look at the `--shots` screenshots after visu
   good answer wins. An Overpass `remark` with “runtime error” is a failure, not “nothing nearby”. Photon gives the
   same OSM type/id, which is what venues match on. The e2e run mocks `/overpass/` and `/photon/`: this container
   can’t reach them.
-- **Migrations:** `0001_init.sql` is live; never edit it. Add `0002_….sql` etc., test locally, apply it (setup script or
-  connector) and record the file name in `private.schema_migrations`. Check what landed by comparing `md5(prosrc)` per
-  function with a local load of the file: tool calls can decode `\uXXXX` in SQL text into the characters themselves.
-  `private.norm_text`’s regex holds literal (invisible) U+0300–U+036F; never retype it.
+- **Open Food Facts is asked only on a tap** (`src/lib/off.ts`): its limits are about 10 searches and 15 product
+  reads a minute per IP, and its docs say search isn’t for search-as-you-type. `searchOff` keeps a per-phone log and
+  stops at 9 a minute. What it returns only prefills the new-beer form (`kind: 'new'`, same `log_beer` path, no schema
+  change); a result whose key matches a group beer picks that beer instead. Barcode photos are decoded on the phone:
+  the built-in `BarcodeDetector` where it exists (Android Chrome), else ZXing’s wasm, loaded from this site on the
+  first scan (never from its default CDN) and cached by the service worker. The e2e run mocks `openfoodfacts.org`.
+- **Migrations:** `0001_init.sql` and `0002_beer_lists.sql` are live; never edit them. Add `0003_….sql` etc., test
+  locally, apply it (setup script or connector) and record the file name in `private.schema_migrations`. Check what
+  landed by comparing `md5(prosrc)` per function with a local load of the file: tool calls can decode `\uXXXX` in SQL
+  text into the characters themselves. `private.norm_text`’s regex holds literal (invisible) U+0300–U+036F; never
+  retype it.
 
 ## Conventions
 

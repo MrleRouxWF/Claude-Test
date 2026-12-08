@@ -11,15 +11,24 @@ import pg from 'pg';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const ADMIN_URL = process.env.TEST_DATABASE_URL ?? 'postgres://postgres@127.0.0.1:54329/postgres';
 
-export function migrationSql(): string[] {
-  const dir = join(root, 'supabase', 'migrations');
-  return readdirSync(dir)
+export const migrationFiles = (): string[] =>
+  readdirSync(join(root, 'supabase', 'migrations'))
     .filter((f) => f.endsWith('.sql'))
-    .sort()
+    .sort();
+
+export function migrationSql(only?: string[]): string[] {
+  const dir = join(root, 'supabase', 'migrations');
+  return migrationFiles()
+    .filter((f) => !only || only.includes(f))
     .map((f) => readFileSync(join(dir, f), 'utf8'));
 }
 
-export async function createTestDb({ migrations = true } = {}): Promise<{ pool: pg.Pool; drop: () => Promise<void>; url: string }> {
+/** `migrations`: all of them (true), none (false), or just the files named. */
+export async function createTestDb({ migrations = true as boolean | string[] } = {}): Promise<{
+  pool: pg.Pool;
+  drop: () => Promise<void>;
+  url: string;
+}> {
   const name = `beer_test_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
   const admin = new pg.Client({ connectionString: ADMIN_URL });
   await admin.connect();
@@ -30,7 +39,7 @@ export async function createTestDb({ migrations = true } = {}): Promise<{ pool: 
   const setup = new pg.Client({ connectionString: url });
   await setup.connect();
   await setup.query(readFileSync(join(root, 'supabase', 'tests', 'local_stub.sql'), 'utf8'));
-  if (migrations) for (const sql of migrationSql()) await setup.query(sql);
+  if (migrations) for (const sql of migrationSql(migrations === true ? undefined : migrations)) await setup.query(sql);
   await setup.end();
 
   const pool = new pg.Pool({ connectionString: url, max: 4 });

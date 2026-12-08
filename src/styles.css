@@ -1103,9 +1103,26 @@ table.data th {
 }
 details > summary {
   list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 details > summary::-webkit-details-marker {
   display: none;
+}
+/* a chevron, so it's clear the row opens */
+details > summary::after {
+  content: '';
+  flex: none;
+  margin-left: auto;
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid var(--ink-3);
+  border-bottom: 2px solid var(--ink-3);
+  transform: translateY(-2px) rotate(45deg);
+}
+details[open] > summary::after {
+  transform: translateY(2px) rotate(-135deg);
 }
 code {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;

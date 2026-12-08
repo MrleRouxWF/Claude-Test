@@ -1,17 +1,19 @@
 // End-to-end: the built app in a phone-sized Chromium, against the fake
 // Supabase (real migrations on local Postgres). Covers joining, logging with
 // a photo and pub detection, a second person, logging offline, editing,
-// merging duplicates, the rules, the member cap, the stats screens and the
-// backup map service.
+// merging duplicates, the rules, the member cap, the stats screens, the
+// backup map service, beer lists (paste, browse, log from, share), the starter
+// lists, and finding beers on Open Food Facts (barcode and search).
 //
 //   npm run build && node tests/e2e/run.mjs [--shots]
 //
 // --shots also seeds a month of data and saves screenshots to tests/e2e/shots.
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { prepareZXingModule, writeBarcode } from 'zxing-wasm/writer';
 import { startFakeSupabase } from '../fake-supabase/server.mjs';
 import { serveDist } from './serve.mjs';
 
@@ -43,6 +45,62 @@ const PHOTON = {
 };
 const json = (body) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
 
+// what Open Food Facts "knows": two cans by their barcodes, and what a search finds
+const BEER_TAGS = ['en:beverages', 'en:alcoholic-beverages', 'en:beers'];
+const OFF_PRODUCTS = {
+  5012345678900: {
+    product_name: 'Halcyon 500ml',
+    brands: 'Thornbridge',
+    categories_tags: [...BEER_TAGS, 'en:india-pale-ales'],
+    countries_tags: ['en:united-kingdom'],
+    nutriments: { alcohol_100g: 7.4 },
+  },
+  // the group logs this one from the festival list as plain “Jaipur”
+  5012345678917: {
+    product_name: 'Jaipur IPA 500ml',
+    brands: 'Thornbridge',
+    categories_tags: [...BEER_TAGS, 'en:india-pale-ales'],
+    countries_tags: ['en:united-kingdom'],
+    nutriments: { alcohol_100g: 5.9 },
+  },
+};
+const OFF_SEARCH = [
+  {
+    code: '5060358320044',
+    product_name: 'Neck Oil Session IPA 4 x 330ml',
+    brands: 'Beavertown',
+    categories_tags: BEER_TAGS,
+    countries_tags: ['en:united-kingdom'],
+    nutriments: { alcohol_100g: 4.3 },
+  },
+  { code: '5060358320051', product_name: 'NECK OIL SESSION IPA 440ML CAN', brands: 'Beavertown', categories_tags: BEER_TAGS },
+  { code: '5060358320099', product_name: 'Neck Oil Chardonnay', brands: 'Somebody', categories_tags: ['en:alcoholic-beverages', 'en:wines'] },
+  {
+    code: '5060358320082',
+    product_name: 'Gamma Ray American Pale Ale',
+    brands: 'Beavertown',
+    categories_tags: BEER_TAGS,
+    countries_tags: ['en:united-kingdom'],
+    nutriments: { alcohol_100g: 5.4 },
+  },
+];
+const offRequests = [];
+function openFoodFacts(route) {
+  const url = new URL(route.request().url());
+  offRequests.push(url);
+  if (url.pathname === '/cgi/search.pl') {
+    if (url.searchParams.get('search_terms') === 'busy') return route.fulfill({ status: 429, body: 'Too Many Requests' });
+    return route.fulfill(json({ count: OFF_SEARCH.length, page: 1, products: OFF_SEARCH }));
+  }
+  const code = url.pathname.match(/^\/api\/v2\/product\/(\d+)\.json$/)?.[1];
+  const product = code && OFF_PRODUCTS[code];
+  if (product) return route.fulfill(json({ code, status: 1, status_verbose: 'product found', product: { code, ...product } }));
+  return route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ code, status: 0, status_verbose: 'product not found' }) });
+}
+
+// barcodes are drawn by ZXing's writer, its wasm from node_modules (it would fetch it from a CDN)
+prepareZXingModule({ overrides: { wasmBinary: readFileSync(join(root, 'node_modules', 'zxing-wasm', 'dist', 'writer', 'zxing_writer.wasm')) } });
+
 let failures = 0;
 async function step(name, fn) {
   const t = Date.now();
@@ -72,6 +130,7 @@ async function newPhone() {
   });
   await context.route(/overpass/, (route) => route.fulfill(json(OSM)));
   await context.route(/photon/, (route) => route.fulfill(json(PHOTON)));
+  await context.route(/openfoodfacts\.org/, openFoodFacts);
   const page = await context.newPage();
   page.on('pageerror', (e) => console.log('    [page error]', e.message));
   page.on('console', (m) => m.type() === 'error' && !/Failed to load resource|ERR_INTERNET_DISCONNECTED|net::ERR/.test(m.text()) && console.log('    [console]', m.text()));
@@ -102,8 +161,57 @@ async function makeJpeg(page, hue = 35) {
 
 async function photo(page, hue) {
   const bytes = await makeJpeg(page, hue);
-  await page.locator('input[type=file][capture]').setInputFiles({ name: `beer-${++photoSeq}.jpg`, mimeType: 'image/jpeg', buffer: Buffer.from(bytes) });
+  await page
+    .locator('input[type=file][capture]:not([data-barcode])')
+    .setInputFiles({ name: `beer-${++photoSeq}.jpg`, mimeType: 'image/jpeg', buffer: Buffer.from(bytes) });
   await page.getByRole('img', { name: 'Your beer' }).waitFor();
+}
+
+/** A 12-megapixel phone photo of a can's barcode: small, a little tilted, on a coloured can. */
+async function barcodePhoto(page, code) {
+  const written = await writeBarcode(code, { format: code.length === 8 ? 'EAN8' : 'EAN13', scale: 3 });
+  assert.ok(written.image, written.error);
+  const png = Buffer.from(await written.image.arrayBuffer()).toString('base64');
+  const jpeg = await page.evaluate(async (b64) => {
+    const img = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
+    const c = document.createElement('canvas');
+    c.width = 3024;
+    c.height = 4032;
+    const g = c.getContext('2d');
+    g.fillStyle = 'hsl(200 60% 35%)';
+    g.fillRect(0, 0, c.width, c.height);
+    g.translate(c.width / 2, c.height * 0.6);
+    g.rotate(0.06);
+    const w = c.width * 0.4;
+    const h = (w * img.height) / img.width;
+    g.fillStyle = '#fff';
+    g.fillRect(-w / 2 - 60, -h / 2 - 60, w + 120, h + 120);
+    g.drawImage(img, -w / 2, -h / 2, w, h);
+    const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85));
+    return new Promise((r) => {
+      const fr = new FileReader();
+      fr.onload = () => r(String(fr.result).split(',')[1]);
+      fr.readAsDataURL(blob);
+    });
+  }, png);
+  return Buffer.from(jpeg, 'base64');
+}
+
+/** Takes a photo with the barcode button: of `code`, or (null) of no barcode at all. */
+async function scan(page, code) {
+  const buffer = code ? await barcodePhoto(page, code) : Buffer.from(await makeJpeg(page, 10));
+  await page.locator('input[data-barcode]').setInputFiles({ name: 'barcode.jpg', mimeType: 'image/jpeg', buffer });
+}
+
+// screenshots without the toasts earlier steps left on screen
+const QUIET = '.toasts { display: none !important; }';
+// full-page shots: the fixed tab bar would land in the middle of the page
+const WHOLE = `${QUIET} .nav { display: none !important; }`;
+
+function shot(name) {
+  const dir = join(root, 'tests', 'e2e', 'shots');
+  mkdirSync(dir, { recursive: true });
+  return join(dir, name);
 }
 
 async function joinGroup(page, name, email) {
@@ -391,6 +499,304 @@ await step('with the main map server down, nearby places come from the backup; w
   await context.route(/overpass/, (route) => route.fulfill(json(OSM)));
   await page.getByRole('button', { name: 'Try again' }).click();
   await page.getByRole('button', { name: /North Bar/ }).waitFor();
+});
+
+const FESTIVAL = `CASK BAR
+Abbeydale | Moonshine | 4.3% | Pale
+The Kernel | Table Beer | 3.0% | Pale
+Samuel Smith | Yorkshire Stingo | 8% | Old Ale
+Thornbridge | Jaipur | 5.9% | IPA
+Thornbridge | JAIPUR | 5.9% | IPA
+KEG BAR
+Northern Monk | Faith | 5.4% | Hazy Pale
+Mystery Ale 4.0%
+Kirkstall Three Swords 4.5%`;
+let listId;
+
+await step('a pasted festival list is checked, saved and shared', async () => {
+  const { page } = A;
+  await page.goto(`${site.url}/#/beers`);
+  await page.getByRole('link', { name: 'Lists' }).click();
+  await page.getByText('No lists of your own yet').waitFor();
+  await page.getByRole('link', { name: 'New list' }).click();
+  await page.getByLabel('Name').fill('Leeds Beer Festival');
+  await page.getByLabel('The beers').fill(FESTIVAL);
+  await page.getByText('Left out as headings: CASK BAR, KEG BAR.').waitFor();
+  await page.getByText('1 repeat left out.').waitFor();
+  await page.getByText('2 lines have no brewery and will be left out: “Mystery Ale” (line 9), “Kirkstall Three Swords” (line 10).', { exact: false }).waitFor();
+  // 5 beers: Jaipur once; Table Beer and Faith are Jamie’s; Stingo was logged without a photo, so it’s still new
+  await page.getByText('3 new to the group', { exact: false }).first().waitFor();
+  const preview = page.getByLabel('Preview');
+  assert.equal(await preview.locator('.item').count(), 5);
+  await preview.locator('.item', { hasText: 'Table Beer' }).getByText('You’ve had it').waitFor();
+  if (SHOTS) await page.screenshot({ path: shot('list-new.png'), fullPage: true, style: WHOLE });
+  await page.getByRole('button', { name: 'Save list (5 beers)' }).click();
+  await expectToast(page, /Saved “Leeds Beer Festival”: 5 beers/);
+  await page.getByRole('heading', { name: 'Leeds Beer Festival' }).waitFor();
+  const lists = await q(`select id, name, item_count from public.beer_lists`);
+  assert.deepEqual(lists.map(({ name, item_count }) => ({ name, item_count })), [{ name: 'Leeds Beer Festival', item_count: 5 }]);
+  listId = lists[0].id;
+  assert.deepEqual(
+    (await q(`select name, brewery, style, abv::float from public.beer_list_items order by pos`)).map((r) => `${r.brewery}/${r.name}/${r.style}/${r.abv}`),
+    ['Abbeydale/Moonshine/Pale Ale/4.3', 'The Kernel/Table Beer/Pale Ale/3', 'Samuel Smith/Yorkshire Stingo/Old Ale/8', 'Thornbridge/Jaipur/IPA/5.9', 'Northern Monk/Faith/Pale Ale/5.4'],
+  );
+});
+
+await step('the list shows what’s new to the group; a beer logged from it ticks off', async () => {
+  const { page } = A;
+  await page.getByRole('button', { name: 'New (3)' }).waitFor();
+  assert.deepEqual(await page.locator('.card.list .item .ellipsis[style*="font-weight: 600"]').allInnerTexts(), ['Moonshine', 'Yorkshire Stingo', 'Jaipur']);
+  if (SHOTS) await page.screenshot({ path: shot('list.png'), fullPage: true, style: WHOLE });
+  await page.getByRole('button', { name: /^Jaipur/ }).click();
+  await page.getByRole('heading', { name: 'Log a beer' }).waitFor();
+  await page.getByText('From the list “Leeds Beer Festival”').waitFor();
+  assert.equal(await page.getByLabel('Brewery').inputValue(), 'Thornbridge');
+  assert.equal(await page.getByLabel('ABV %').inputValue(), '5.9');
+  await page.getByRole('button', { name: 'Use this beer' }).click();
+  await photo(page, 45);
+  await pickRating(page, 9);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expectToast(page, /logged/);
+  // back on the list, where Jaipur is no longer new
+  await page.getByRole('button', { name: 'New (2)' }).waitFor();
+  await page.getByRole('button', { name: 'All (5)' }).click();
+  await page.getByRole('button', { name: /^Jaipur.*You’ve had it/ }).waitFor();
+  await eventually(`select count(*)::int n from public.logs l join public.beers b on b.id = l.beer_id where b.name = 'Jaipur'`, [{ n: 1 }]);
+  // a beer the group has is picked straight away
+  await page.getByRole('button', { name: /^Faith/ }).click();
+  await page.locator('.picked', { hasText: 'Faith' }).waitFor();
+  await page.getByRole('button', { name: 'Close' }).click();
+  await page.getByRole('button', { name: 'Throw away' }).click();
+});
+
+await step('beers on lists turn up when searching for a beer to log', async () => {
+  const { page } = A;
+  await page.goto(`${site.url}/#/`);
+  await openLog(page);
+  await page.getByLabel('Search beers').fill('moonsh');
+  await page.getByText('On lists', { exact: true }).waitFor();
+  if (SHOTS) await page.screenshot({ path: shot('list-search.png'), style: QUIET });
+  await page.getByRole('button', { name: /^Moonshine.*Leeds Beer Festival/ }).click();
+  await page.getByText('From the list “Leeds Beer Festival”').waitFor();
+  assert.equal(await page.getByLabel('Beer name').inputValue(), 'Moonshine');
+  await page.getByRole('button', { name: 'Cancel' }).click();
+});
+
+await step('the other phone gets the list, and can read it with no signal', async () => {
+  const { page, context } = B;
+  await page.goto(`${site.url}/#/lists`);
+  await page.reload();
+  await page.getByRole('link', { name: /Leeds Beer Festival/ }).click();
+  // Sam had Table Beer; Jaipur and Faith are Jamie’s
+  await page.getByRole('button', { name: 'New to me (4)' }).click();
+  await page.getByRole('button', { name: /^Jaipur.*Group has it/ }).waitFor();
+  await context.setOffline(true);
+  await nav(page, '#/');
+  await nav(page, `#/list/${listId}`);
+  await page.getByRole('button', { name: 'New (2)' }).waitFor();
+  await context.setOffline(false);
+});
+
+await step('a list can be changed and deleted by anyone in the group', async () => {
+  const { page } = B;
+  await page.getByRole('link', { name: 'Edit' }).click();
+  await page.getByLabel('Name').fill('Leeds Beer Festival 2027');
+  const text = await page.getByLabel('The beers').inputValue();
+  assert.ok(text.startsWith('Abbeydale – Moonshine – Pale Ale – 4.3%'), text);
+  await page.getByLabel('The beers').fill(`${text}\nKirkstall – Three Swords – 4.5%`);
+  await page.getByRole('button', { name: 'Save list (6 beers)' }).click();
+  await page.getByRole('heading', { name: 'Leeds Beer Festival 2027' }).waitFor();
+  await eventually(`select name, item_count from public.beer_lists`, [{ name: 'Leeds Beer Festival 2027', item_count: 6 }]);
+  await page.getByRole('link', { name: 'Edit' }).click();
+  await page.getByRole('button', { name: 'Delete list' }).click();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await page.getByText('No lists of your own yet').waitFor();
+  await eventually(`select count(*)::int n from public.beer_lists where deleted_at is null`, [{ n: 0 }]);
+  // the first phone hears about it
+  await A.page.goto(`${site.url}/#/lists`);
+  await A.page.reload();
+  await A.page.getByText('No lists of your own yet').waitFor();
+});
+
+await step('before the database update, lists say they aren’t switched on', async () => {
+  await q(`alter function public.get_lists(timestamptz) rename to get_lists_hidden`);
+  try {
+    const { page } = B;
+    await page.goto(`${site.url}/#/lists`);
+    await page.reload();
+    await page.getByText('Lists aren’t switched on yet', { exact: false }).waitFor();
+    assert.equal(await page.getByRole('link', { name: 'New list' }).count(), 0);
+    // the starter lists need no database
+    await page.getByRole('link', { name: /^Cask classics/ }).click();
+    await page.getByRole('heading', { name: 'Cask classics' }).waitFor();
+  } finally {
+    await q(`alter function public.get_lists_hidden(timestamptz) rename to get_lists`);
+  }
+});
+
+await step('starter lists come with the app: look through one, and log from it', async () => {
+  const { page, context } = A;
+  await page.goto(`${site.url}/#/lists`);
+  await page.reload();
+  const starter = page.getByLabel('Starter lists');
+  await starter.getByRole('link', { name: /^Cask classics.*86 beers/ }).waitFor();
+  assert.equal(await starter.locator('.item').count(), 6);
+  if (SHOTS) await page.screenshot({ path: shot('starter-lists.png'), fullPage: true, style: WHOLE });
+  // readable with no signal: it comes with the app
+  await context.setOffline(true);
+  await starter.getByRole('link', { name: /^Cask classics/ }).click();
+  await page.getByRole('heading', { name: 'Cask classics' }).waitFor();
+  assert.equal(await page.getByRole('link', { name: 'Edit' }).count(), 0, 'starter lists are read-only');
+  await page.getByText('A starter list that comes with the app.', { exact: false }).waitFor();
+  if (SHOTS) await page.screenshot({ path: shot('starter-list.png'), style: QUIET });
+  await context.setOffline(false);
+  await page.getByLabel('Search this list').fill('landlord');
+  await page.getByRole('button', { name: /^Landlord.*Timothy Taylor.*New/ }).click();
+  await page.getByText('From the starter list “Cask classics”: check it against the pump clip or can.').waitFor();
+  assert.equal(await page.getByLabel('Brewery').inputValue(), 'Timothy Taylor');
+  assert.equal(await page.getByLabel('Style').inputValue(), 'Pale Ale');
+  assert.equal(await page.getByLabel('ABV %').inputValue(), '4.3');
+  await page.getByRole('button', { name: 'Use this beer' }).click();
+  await photo(page, 30);
+  await pickRating(page, 8);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expectToast(page, /logged/);
+  // back on the list: Landlord is no longer new
+  await page.getByRole('heading', { name: 'Cask classics' }).waitFor();
+  await page.getByRole('button', { name: 'All (86)' }).click();
+  await page.getByLabel('Search this list').fill('landlord');
+  await page.getByRole('button', { name: /^Landlord.*You’ve had it/ }).waitFor();
+  await eventually(`select b.brewery, b.style, b.abv::float from public.logs l join public.beers b on b.id = l.beer_id where b.name = 'Landlord'`, [
+    { brewery: 'Timothy Taylor', style: 'Pale Ale', abv: 4.3 },
+  ]);
+  // and starter beers turn up when searching for a beer to log
+  await page.goto(`${site.url}/#/`);
+  await openLog(page);
+  await page.getByLabel('Search beers').fill('doom');
+  await page.getByRole('button', { name: /^Doom Bar.*Sharp's.*Cask classics/ }).click();
+  assert.equal(await page.getByLabel('Brewery').inputValue(), "Sharp's");
+  await page.getByRole('button', { name: 'Cancel' }).click();
+});
+
+await step('scanning a barcode fills in the beer from Open Food Facts', async () => {
+  const { page } = A;
+  await page.goto(`${site.url}/#/`);
+  await openLog(page);
+  await photo(page, 40);
+  await scan(page, '5012345678900');
+  await page.getByText('From Open Food Facts · barcode 5012345678900. Check it against the can or pump clip.').waitFor({ timeout: 20_000 });
+  assert.equal(await page.getByLabel('Beer name').inputValue(), 'Halcyon');
+  assert.equal(await page.getByLabel('Brewery').inputValue(), 'Thornbridge');
+  assert.equal(await page.getByLabel('Style').inputValue(), 'IPA');
+  assert.equal(await page.getByLabel('ABV %').inputValue(), '7.4');
+  if (SHOTS) await page.screenshot({ path: shot('off-scan.png'), fullPage: true, style: QUIET });
+  await page.getByRole('button', { name: 'Use this beer' }).click();
+  await pickRating(page, 8);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expectToast(page, /logged/);
+  await eventually(`select name, brewery, style, abv::float from public.beers where name = 'Halcyon'`, [
+    { name: 'Halcyon', brewery: 'Thornbridge', style: 'IPA', abv: 7.4 },
+  ]);
+});
+
+await step('another phone scanning the same can gets the group’s beer, not a new one', async () => {
+  const { page } = B;
+  await page.goto(`${site.url}/#/`);
+  await page.reload(); // picks up the beer the other phone just added
+  await page.getByText('Halcyon').first().waitFor();
+  await openLog(page);
+  const before = offRequests.length;
+  await scan(page, '5012345678900');
+  await page.locator('.picked', { hasText: 'Halcyon' }).waitFor({ timeout: 20_000 });
+  await page.locator('.picked', { hasText: 'Group has it' }).waitFor();
+  assert.equal(offRequests.length, before + 1);
+});
+
+await step('a barcode Open Food Facts doesn’t know is typed in once, then remembered', async () => {
+  const { page } = A;
+  await page.goto(`${site.url}/#/`);
+  await openLog(page);
+  await photo(page, 15);
+  await scan(page, '4006381333931');
+  await page.getByText('Barcode 4006381333931 isn’t on Open Food Facts yet. Type the beer in and this phone will remember it.').waitFor({ timeout: 20_000 });
+  await page.getByLabel('Beer name').fill('Wild Swan');
+  await page.getByLabel('Brewery').fill('Thornbridge');
+  await page.getByRole('button', { name: 'Use this beer' }).click();
+  await pickRating(page, 7);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expectToast(page, /logged/);
+  await eventually(`select count(*)::int n from public.beers where name = 'Wild Swan'`, [{ n: 1 }]);
+  await page.goto(`${site.url}/#/`);
+  await openLog(page);
+  const before = offRequests.length;
+  await scan(page, '4006381333931');
+  await page.locator('.picked', { hasText: 'Wild Swan' }).waitFor({ timeout: 20_000 });
+  assert.equal(offRequests.length, before, 'no lookup for a can this phone has seen');
+});
+
+await step('a photo with no readable barcode says so', async () => {
+  const { page } = A;
+  await page.goto(`${site.url}/#/`);
+  await openLog(page);
+  await scan(page, null);
+  await page.getByText('Couldn’t read a barcode in that photo.', { exact: false }).waitFor({ timeout: 20_000 });
+  await page.getByRole('button', { name: 'OK', exact: true }).click();
+  assert.equal(await page.getByText('Couldn’t read a barcode', { exact: false }).count(), 0);
+});
+
+await step('Open Food Facts is searched on a tap, never while typing', async () => {
+  const { page } = A;
+  await page.goto(`${site.url}/#/`);
+  await openLog(page);
+  const before = offRequests.length;
+  await page.getByLabel('Search beers').fill('neck oil');
+  await page.waitForTimeout(400);
+  assert.equal(offRequests.length, before, 'typing alone asks nothing');
+  if (SHOTS) await page.screenshot({ path: shot('off-search-row.png'), style: QUIET });
+  await page.getByRole('button', { name: 'Search Open Food Facts for “neck oil”' }).click();
+  await page.getByText('On Open Food Facts', { exact: true }).waitFor();
+  const sent = offRequests.at(-1).searchParams;
+  assert.deepEqual([sent.get('search_terms'), sent.get('tag_0')], ['neck oil', 'alcoholic-beverages']);
+  // two sizes of the same beer show once; the wine doesn't show at all
+  assert.equal(await page.getByRole('button', { name: /^Neck Oil Session IPA/ }).count(), 1);
+  assert.equal(await page.getByRole('button', { name: /Chardonnay/ }).count(), 0);
+  await page.getByRole('button', { name: /^Gamma Ray American Pale Ale/ }).waitFor();
+  if (SHOTS) await page.screenshot({ path: shot('off-search.png'), fullPage: true, style: QUIET });
+  await page.getByRole('button', { name: /^Neck Oil Session IPA/ }).click();
+  await page.getByText('From Open Food Facts. Check it against the can or pump clip.').waitFor();
+  assert.equal(await page.getByLabel('Brewery').inputValue(), 'Beavertown');
+  assert.equal(await page.getByLabel('Style').inputValue(), 'Session IPA');
+  assert.equal(await page.getByLabel('ABV %').inputValue(), '4.3');
+  await page.getByRole('button', { name: 'Cancel' }).click();
+
+  await page.getByLabel('Search beers').fill('busy');
+  await page.getByRole('button', { name: 'Search Open Food Facts for “busy”' }).click();
+  await page.getByText('Open Food Facts is busy. Try again in a minute.').waitFor();
+  await page.locator('.banner', { hasText: 'busy' }).getByRole('button', { name: 'Try again' }).waitFor();
+  if (SHOTS) await page.screenshot({ path: shot('off-busy.png'), style: QUIET });
+});
+
+await step('a scanned can close to a beer logged from a list asks first, then is remembered as that beer', async () => {
+  const { page } = A;
+  await page.goto(`${site.url}/#/`);
+  await openLog(page);
+  await scan(page, '5012345678917');
+  // Open Food Facts calls it “Jaipur IPA”; the group logged “Jaipur” from the festival list
+  await page.getByText('From Open Food Facts · barcode 5012345678917. Check it against the can or pump clip.').waitFor({ timeout: 20_000 });
+  assert.equal(await page.getByLabel('Beer name').inputValue(), 'Jaipur IPA');
+  if (SHOTS) await page.screenshot({ path: shot('off-near-list.png'), fullPage: true, style: QUIET });
+  await page.locator('.banner', { hasText: 'Is it one of these?' }).getByRole('button', { name: 'Jaipur · Thornbridge' }).click();
+  await page.locator('.picked', { hasText: 'You’ve had it' }).waitFor();
+  assert.equal(await page.locator('.picked .ellipsis').first().innerText(), 'Jaipur');
+  // the next scan of that can on this phone is the group’s Jaipur straight away
+  await page.goto(`${site.url}/#/`);
+  await openLog(page);
+  const before = offRequests.length;
+  await scan(page, '5012345678917');
+  await page.locator('.picked', { hasText: 'You’ve had it' }).waitFor({ timeout: 20_000 });
+  assert.equal(await page.locator('.picked .ellipsis').first().innerText(), 'Jaipur');
+  assert.equal(offRequests.length, before, 'no lookup for a can this phone has seen');
+  await eventually(`select name from public.beers where name ilike 'jaipur%'`, [{ name: 'Jaipur' }]);
 });
 
 if (SHOTS) await screenshots();
