@@ -8,7 +8,9 @@ import {
   PlaceRow,
   PlaceSheet,
   sameChoice,
+  sameLink,
   venueRef,
+  withLink,
   type LocState,
   type OsmState,
   type PlaceChoice,
@@ -250,7 +252,7 @@ export function LogScreen({ editId }: { editId?: string }) {
     }
     if (!ranked.selected) return;
     const choice = candidateChoice(ranked.selected);
-    setForm((f) => (sameChoice(f.place, choice) ? f : { ...f, place: choice }));
+    setForm((f) => (sameLink(f.place, choice) ? f : { ...f, place: choice }));
     setAuto(true);
   }, [ranked.selected, placeTouched, recent, auto]);
 
@@ -318,11 +320,13 @@ export function LogScreen({ editId }: { editId?: string }) {
     setSaving(true);
     setError(null);
     const home = form.place.kind === 'home';
+    // a group place typed in by hand goes with its map copy, if the list has one (0004 links them)
+    const place = withLink(form.place, ranked.candidates);
     // the phone's position is only kept when it says where the beer was drunk
-    const here = choiceIsHere(form.place, pos, form.drunkAt) ? pos : null;
+    const here = choiceIsHere(place, pos, form.drunkAt) ? pos : null;
     const fields: LogFields = {
       beer: beerRef(form.beer),
-      venue: venueRef(form.place, here),
+      venue: venueRef(place, here),
       rating: form.rating,
       volume_ml: ml,
       serve: form.serve,

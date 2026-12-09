@@ -1055,6 +1055,64 @@ await step('a beer from two days ago: nothing is picked from where you are now, 
   await context.route(/photon/, (route) => route.fulfill(json(PHOTON)));
 });
 
+await step('places typed in by hand are listed once when the map finds them, and the one picked is linked to the map', async () => {
+  const { page: other, context } = B;
+  // where the last step pinned the Pop-up Bar: the map has it about 30 m off,
+  // and the Garden Party (typed in with no position at all) up the road
+  const away = { latitude: 53.8231, longitude: -1.5602 };
+  const NEAR_AWAY = {
+    elements: [
+      { type: 'node', id: 3101, lat: 53.82337, lon: -1.5602, tags: { amenity: 'bar', name: 'Pop-Up Bar', 'addr:street': 'Kirkstall Road', 'addr:city': 'Leeds' } },
+      { type: 'node', id: 3102, lat: 53.8242, lon: -1.5602, tags: { amenity: 'pub', name: 'The Garden Party' } },
+      { type: 'node', id: 3103, lat: 53.8236, lon: -1.5612, tags: { amenity: 'pub', name: 'The Fleece' } },
+    ],
+  };
+  const venues = () =>
+    q(`select name, osm_type, osm_id::int as osm_id, round(lat::numeric, 5)::float8 as lat, address
+       from public.venues where name ilike any (array['%pop-up bar%', '%garden party%']) order by name`);
+  const [garden, popUp] = await venues();
+  assert.deepEqual([garden.osm_id, popUp.osm_id, garden.lat], [null, null, null]);
+
+  await context.unroute(/overpass/);
+  await context.route(/overpass/, (route) => route.fulfill(json(NEAR_AWAY)));
+  await context.setGeolocation({ ...away, accuracy: 20 });
+  await other.goto(`${site.url}/#/`);
+  await other.reload();
+  await openLog(other);
+  await other.getByLabel('Search beers').fill('kernel table');
+  await other.getByRole('button', { name: /^Table Beer/ }).click();
+  await pickRating(other, 7);
+  await other.locator('button.picked', { hasText: 'Pop-up Bar' }).waitFor();
+  await other.locator('button.picked').click();
+  const sheet = other.getByRole('dialog', { name: 'Where are you?' });
+  await sheet.locator('button.item', { hasText: 'The Fleece' }).waitFor(); // the map has answered
+  // one row each, as the group's places (with the group's names), not the map's copies as well
+  const popUpRow = sheet.locator('button.item', { hasText: 'Pop-up Bar' });
+  assert.equal(await popUpRow.count(), 1);
+  assert.match(await popUpRow.innerText(), /Pop-up Bar[\s\S]*where you last logged/);
+  const gardenRow = sheet.locator('button.item', { hasText: 'Garden Party' });
+  assert.equal(await gardenRow.count(), 1);
+  assert.match(await gardenRow.innerText(), /used 1×/);
+  assert.doesNotMatch(await gardenRow.innerText(), /The Garden Party/);
+  await popUpRow.click();
+  await other.getByRole('button', { name: 'Save', exact: true }).click();
+  await expectToast(other, /logged/i);
+  await noPending(other);
+
+  // the Pop-up Bar now has the map's link, position and address; the Garden Party, not picked, is as it was
+  const after = await venues();
+  assert.equal(after.length, 2, JSON.stringify(after)); // no second Pop-up Bar
+  const [gardenAfter, popUpAfter] = after;
+  assert.deepEqual(popUpAfter, { name: 'Pop-up Bar', osm_type: 'node', osm_id: 3101, lat: 53.82337, address: 'Kirkstall Road, Leeds' });
+  assert.deepEqual(gardenAfter, garden);
+  const [last] = await q(`select v.name from public.logs l join public.venues v on v.id = l.venue_id order by l.created_at desc limit 1`);
+  assert.equal(last?.name, 'Pop-up Bar');
+
+  await context.setGeolocation({ ...HERE, accuracy: 20 });
+  await context.unroute(/overpass/);
+  await context.route(/overpass/, (route) => route.fulfill(json(OSM)));
+});
+
 if (SHOTS) await screenshots();
 
 await browser.close();
