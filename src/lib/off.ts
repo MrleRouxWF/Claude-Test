@@ -168,7 +168,7 @@ const STYLE_RULES: Array<[RegExp, string]> = [
   [/\b(tripels?|trippel)\b/, 'Tripel'],
   [/\bdubbels?\b/, 'Dubbel'],
   [/\b(belgian strong|strong belgian)\b/, 'Belgian Strong'],
-  [/\b(belgian blond|belgian blonde|abbey beers?|blond beers?)\b/, 'Belgian Blonde'],
+  [/\b(belgian blond|belgian blonde|abbey beers?)\b/, 'Belgian Blonde'],
   [/\b(rauchbier|smoked beers?)\b/, 'Smoked Beer'],
   [/\bfruit beers?\b/, 'Fruit Beer'],
   [/\b(pilsners?|pilsener|pils)\b/, 'Pilsner'],
@@ -177,6 +177,8 @@ const STYLE_RULES: Array<[RegExp, string]> = [
   [/\b(doppelbock|eisbock|maibock|bock)\b/, 'Bock'],
   [/\b(dark lagers?|dunkel|schwarzbier|black lagers?)\b/, 'Dark Lager'],
   [/\blagers?\b/, 'Lager'],
+  // after the lagers: Open Food Facts files plenty of pale lagers under “blond beers” too
+  [/\bblonde? (ales?|beers?)\b/, 'Blonde'],
 ];
 
 /** Every style `guessStyle` can give (each must be one the app offers). */

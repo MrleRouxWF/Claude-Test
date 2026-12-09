@@ -65,7 +65,7 @@ const STYLE_WORDS: Record<string, string> = {
   'hazy pale': 'Pale Ale', 'hazy pale ale': 'Pale Ale', 'session pale': 'Pale Ale', 'extra pale ale': 'Pale Ale',
   'english pale ale': 'Pale Ale', 'table beer': 'Pale Ale',
   'ordinary bitter': 'Bitter', best: 'Best Bitter', 'premium bitter': 'Best Bitter', 'extra special bitter': 'ESB',
-  'strong bitter': 'ESB', golden: 'Golden Ale', blonde: 'Golden Ale', blond: 'Golden Ale', 'blonde ale': 'Golden Ale',
+  'strong bitter': 'ESB', golden: 'Golden Ale', blond: 'Blonde', 'blonde ale': 'Blonde', 'blond ale': 'Blonde',
   'summer ale': 'Golden Ale', 'dark mild': 'Mild', 'light mild': 'Mild', brown: 'Brown Ale', amber: 'Amber Ale',
   red: 'Red Ale', 'irish red': 'Red Ale', 'ruby ale': 'Red Ale', 'strong ale': 'Old Ale', 'winter ale': 'Old Ale',
   'wee heavy': 'Scotch Ale', 'scottish ale': 'Scotch Ale', barleywine: 'Barley Wine',

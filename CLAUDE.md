@@ -10,9 +10,10 @@ then). The README is the user-facing guide; this file is for working on the code
   `public/app-config.json`. It was set up through the Supabase connector (MCP): it runs SQL but can’t change auth
   settings, so “Confirm email” was switched off by hand in the dashboard. This repo’s cloud environment couldn’t
   reach `*.supabase.co` or `api.supabase.com` (network policy).
-- **Migrations `0001_init.sql` and `0002_beer_lists.sql` are both live** (0002 since 8 December 2026, through the
-  connector, checked function by function against a local load). On a project without 0002 the app gets a 404 from
-  `get_lists` and shows “Lists aren’t switched on yet” (`listsOff`).
+- **Migrations `0001_init.sql`, `0002_beer_lists.sql` and `0003_map_places.sql` are live** (0002 since 8 December
+  2026, 0003 since 9 December 2026, both through the connector, checked function by function against a local load).
+  On a project without 0002 the app gets a 404 from `get_lists` and shows “Lists aren’t switched on yet” (`listsOff`);
+  without 0003, sharing and reading the group’s map places fail silently and everything else works.
 - Use the publishable key (`sb_publishable_…`), never the legacy `anon` JWT: Supabase retires legacy keys at the end
   of 2026.
 - Security Advisor’s “SECURITY DEFINER function executable” warnings are by design (each public function calls
@@ -42,8 +43,9 @@ Run all four checks before pushing. Look at the `--shots` screenshots after visu
 - **Beer identity** = `brewery_key|norm_text(name)`. `src/lib/normalize.ts` mirrors `private.norm_text`,
   `private.brewery_key` and `private.beer_key` in the migration exactly; change both together (tests/db compares them).
 - **Writes only through SECURITY DEFINER functions** (`log_beer`, `update_log`, `delete_log`, `update_beer`,
-  `merge_beers`, `update_venue`, `update_profile`, `update_settings`, `save_beer_list`, `delete_beer_list`). API roles get `select` only, and RLS limits
-  reads to members. Sign-up is gated by a trigger on `auth.users` (invite code in `private.app_config` + member cap).
+  `merge_beers`, `update_venue`, `update_profile`, `update_settings`, `save_beer_list`, `delete_beer_list`,
+  `save_map_places`). API roles get `select` only, and RLS limits reads to members. Sign-up is gated by a trigger on
+  `auth.users` (invite code in `private.app_config` + member cap).
 - **Log ids come from the phone** so retries can’t duplicate. Beer/venue details always travel with ids so things
   created offline still resolve (`resolve_beer`, `resolve_venue`).
 - **Offline outbox** (`src/lib/sync.ts`): items carry `rev` (bumped per edit) and `created` (already on the server →
@@ -63,24 +65,46 @@ Run all four checks before pushing. Look at the `--shots` screenshots after visu
   04:00–04:00 local time (`beerDayKey`, correct on clock-change nights). The leaderboard ranks by first finds, which
   sum to the group total.
 - **Pub auto-pick only when confident** (`rankCandidates`): within reach, and a clear margin over the runner-up, or
-  you’re still where your last log was. Never override a place the user chose.
+  you’re still where your last log was. Never override a place the user chose. Only for a beer from the last 4 hours
+  (`beerIsRecent`): setting the time further back clears an automatic pick, and the sheet asks “Where were you?”.
+- **The phone’s position only describes a log made where the phone is** (`phoneIsAt`, `choiceIsHere`): a beer from
+  the last 4 hours at a place within `phoneReach` (150 m, or 1.5× the accuracy), or a typed-in place for a beer from
+  the last 30 minutes. Only then is the position saved with the log, a typed-in place pinned there, and the lookup
+  shared with the group. Home, No place and everything else save no position: a beer from last night logged from home
+  must never save the home’s position. Edits keep the position the log was saved with.
 - **Nearby places never depend on one server** (`fetchOsmPlaces` in `src/lib/venues.ts`). The free OpenStreetMap
-  services are unreliable (late 2026: overpass-api.de failing most requests; the Private.coffee mirror broken), so
-  sources are asked in turn (Overpass → Photon → mirror), the next one starts after a failure or 3 s, and the first
-  good answer wins. An Overpass `remark` with “runtime error” is a failure, not “nothing nearby”. Photon gives the
-  same OSM type/id, which is what venues match on. The e2e run mocks `/overpass/` and `/photon/`: this container
-  can’t reach them.
+  services are unreliable (late 2026: overpass-api.de turning most requests away with 502s), so sources are asked in
+  turn (Overpass → Photon), the next one starts after a failure or 3 s, and the first good answer wins. A source that
+  turned the query away (502/503/504, or no connection) is asked once more 2 s later; a 429 never is (asking again
+  gets a phone blocked). An Overpass `remark` with “runtime error” is a failure, not “nothing nearby”. Photon gives
+  the same OSM type/id, which is what venues match on. Private.coffee’s server (once overpass.kumi.systems) was
+  dropped in December 2026 after only ever sending unreadable answers: don’t add a server that hasn’t been tried from
+  a phone. Places found are kept on the phone for 90 days (`rememberPlaces`: places only, never the phone’s
+  position, because a home’s location is never saved) and listed when every service fails. The e2e run mocks
+  `/overpass/` and `/photon/`: this container can’t reach them.
+- **The group’s map places** (`0003`, `public.map_places`): OpenStreetMap places only (type/id, name, kind, lat/lng,
+  address, `seen_on` date). No user id, no time of day, never a phone’s position. A phone shares the places from its
+  last lookup only after saving a *new* log where the phone is (`choiceIsHere`), once per lookup, never for Home or No
+  place, so they never reveal more than the log itself (which keeps the same position). They are read
+  (`map_places_near`) only when every map service fails, after the phone’s own memory, and merged with it. Both calls
+  are best effort: no error is ever shown. `save_map_places` takes up to 100, skips bad items one by one, and drops
+  places not seen for a year.
+- **Finding a place away from the phone** (`src/lib/placeSearch.ts`) is asked only on a tap. A full UK postcode
+  (`asPostcode`) goes to postcodes.io (`findPostcode`; free, no key, CORS), then the usual nearby lookup runs around
+  it (400 m) with the same fallbacks; anything else is Photon’s search (`/api`, the same kinds, the phone’s position
+  to 2 decimal places for ranking only). Results the group already has show as its venues; venues match on OSM
+  type/id, so a place found by search never duplicates one. The e2e run mocks `api.postcodes.io` and Photon’s `/api`.
 - **Open Food Facts is asked only on a tap** (`src/lib/off.ts`): its limits are about 10 searches and 15 product
   reads a minute per IP, and its docs say search isn’t for search-as-you-type. `searchOff` keeps a per-phone log and
   stops at 9 a minute. What it returns only prefills the new-beer form (`kind: 'new'`, same `log_beer` path, no schema
   change); a result whose key matches a group beer picks that beer instead. Barcode photos are decoded on the phone:
   the built-in `BarcodeDetector` where it exists (Android Chrome), else ZXing’s wasm, loaded from this site on the
   first scan (never from its default CDN) and cached by the service worker. The e2e run mocks `openfoodfacts.org`.
-- **Migrations:** `0001_init.sql` and `0002_beer_lists.sql` are live; never edit them. Add `0003_….sql` etc., test
-  locally, apply it (setup script or connector) and record the file name in `private.schema_migrations`. Check what
-  landed by comparing `md5(prosrc)` per function with a local load of the file: tool calls can decode `\uXXXX` in SQL
-  text into the characters themselves. `private.norm_text`’s regex holds literal (invisible) U+0300–U+036F; never
-  retype it.
+- **Migrations:** `0001_init.sql`, `0002_beer_lists.sql` and `0003_map_places.sql` are live; never edit them. Add
+  `0004_….sql` etc., test locally, apply it (setup script or connector) and record the file name in
+  `private.schema_migrations`. Check what landed by comparing `md5(prosrc)` per function with a local load of the
+  file: tool calls can decode `\uXXXX` in SQL text into the characters themselves. `private.norm_text`’s regex
+  holds literal (invisible) U+0300–U+036F; never retype it.
 
 ## Conventions
 

@@ -45,6 +45,12 @@ export interface Prefill {
   /** a line saying where the details came from */
   source?: string;
   warning?: string;
+  /**
+   * The details came from Open Food Facts or a list, not from what the person
+   * typed: a group beer that's spelt a little differently is then most likely
+   * the same beer ("Jaipur IPA 500ml" is Jaipur), so the form leads with it.
+   */
+  readOut?: boolean;
 }
 
 function fromOff(b: FoundBeer, source: string): Prefill {
@@ -56,6 +62,7 @@ function fromOff(b: FoundBeer, source: string): Prefill {
     code: b.code,
     source: b.brewery ? `${source}. Check it against the can or pump clip.` : source,
     warning: b.notDrink ? 'Open Food Facts doesn’t file this barcode under drinks. Check it’s the right product.' : undefined,
+    readOut: true,
   };
 }
 
@@ -68,6 +75,7 @@ export function fromListItem(item: ListItem, list: BeerList): Prefill {
     source: isStarter(list)
       ? `From the starter list “${list.name}”: check it against the pump clip or can.`
       : `From the list “${list.name}”`,
+    readOut: true,
   };
 }
 
@@ -427,6 +435,12 @@ function AddBeer({
   const abv = parseAbv(abvText);
   const abvBad = Number.isNaN(abv);
   const ready = name.trim() && brewery.trim() && !abvBad && !dup.exact;
+  // A near match to details read off a scan or a list is most likely the same
+  // beer, so the best match is the main button and a new beer the second
+  // choice: one hurried tap in a pub shouldn't add a duplicate. Typed details
+  // keep the new beer as the main button (the person passed over the group's
+  // beers while typing).
+  const leadWithMatch = !!initial.readOut && !dup.exact && dup.similar.length > 0;
 
   return (
     <div className="card stack" style={{ boxShadow: 'none' }}>
@@ -490,8 +504,13 @@ function AddBeer({
         <Banner kind="warn">
           <div>Is it one of these? Duplicates inflate the count and get merged later.</div>
           <div className="stack" style={{ gap: 6, marginTop: 8 }}>
-            {dup.similar.map((b) => (
-              <button key={b.id} className="btn small" style={{ justifyContent: 'flex-start' }} onClick={() => onUse({ kind: 'existing', beer: b })}>
+            {dup.similar.map((b, i) => (
+              <button
+                key={b.id}
+                className={leadWithMatch && i === 0 ? 'btn small primary' : 'btn small'}
+                style={{ justifyContent: 'flex-start' }}
+                onClick={() => onUse({ kind: 'existing', beer: b })}
+              >
                 {b.name} · {b.brewery}
               </button>
             ))}
@@ -499,7 +518,7 @@ function AddBeer({
         </Banner>
       )}
       <button
-        className="btn primary block"
+        className={leadWithMatch ? 'btn block' : 'btn primary block'}
         disabled={!ready}
         onClick={() =>
           onUse({

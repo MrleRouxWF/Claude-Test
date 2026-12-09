@@ -116,8 +116,20 @@ export function parseOverpass(json: OverpassAnswer): OsmPlace[] {
 
 // ---------------------------------------------------------------- photon
 
-/** A source that answered, but not usefully. The message is for people. */
-class SourceFailure extends Error {}
+/**
+ * A source that answered, but not usefully. The message is for people.
+ * `again`: it was turned away at the door (busy, or the connection dropped),
+ * so one more try a moment later is worth it. `status`: the HTTP status, if any.
+ */
+export class SourceFailure extends Error {
+  constructor(
+    message: string,
+    readonly again = false,
+    readonly status?: number,
+  ) {
+    super(message);
+  }
+}
 
 // Photon (komoot's search over OpenStreetMap) files each place under one main
 // tag. These are the ones the Overpass query asks for.
@@ -158,8 +170,13 @@ interface PhotonFeature {
   };
 }
 
-/** Photon results as places, with the same OpenStreetMap ids Overpass gives. */
-export function parsePhoton(json: unknown): OsmPlace[] {
+/**
+ * Photon results as places, with the same OpenStreetMap ids Overpass gives.
+ * `strict`: only other kinds of place means the server ignored the filter, so
+ * the answer can't be trusted to say what's nearby (a search by name just
+ * keeps the places it knows).
+ */
+export function parsePhoton(json: unknown, strict = true): OsmPlace[] {
   const features = (json as { features?: unknown } | null)?.features;
   if (!Array.isArray(features)) throw new SourceFailure('unexpected answer');
   const out: OsmPlace[] = [];
@@ -180,7 +197,7 @@ export function parsePhoton(json: unknown): OsmPlace[] {
     out.push({ osm_type: osmType, osm_id: p.osm_id, name, kind, lat, lng, address });
   }
   // nothing but other kinds of place: the server ignored the filter
-  if (otherKinds > 0 && !out.length) throw new SourceFailure('unexpected answer');
+  if (strict && otherKinds > 0 && !out.length) throw new SourceFailure('unexpected answer');
   return out;
 }
 
@@ -189,7 +206,9 @@ export function parsePhoton(json: unknown): OsmPlace[] {
 // Nearby places come from OpenStreetMap through free public services, none of
 // which needs a key. They are often overloaded (in late 2026 the main Overpass
 // server failed most requests for weeks), so the app never relies on one: see
-// fetchOsmPlaces.
+// fetchOsmPlaces. Private.coffee's Overpass server (formerly
+// overpass.kumi.systems) was dropped in December 2026: asked from the app, it
+// only ever sent back something that wasn't an Overpass answer.
 export interface PlaceSource {
   /** shown with the reason when every source fails */
   name: string;
@@ -204,9 +223,12 @@ async function getJson(url: string, init: RequestInit & { signal: AbortSignal })
     res = await fetch(url, init);
   } catch (e) {
     if (init.signal.aborted) throw e;
-    throw new SourceFailure('couldn’t connect');
+    throw new SourceFailure('couldn’t connect', true);
   }
-  if (!res.ok) throw new SourceFailure(res.status === 429 ? 'busy (429)' : `error ${res.status}`);
+  // 502/503/504: the server turned the query away without running it (Overpass
+  // does this when every slot is taken), so a second try soon often gets in.
+  // 429 is a rate limit: asking again quickly only gets a phone blocked.
+  if (!res.ok) throw new SourceFailure(res.status === 429 ? 'busy (429)' : `error ${res.status}`, [502, 503, 504].includes(res.status), res.status);
   try {
     return await res.json();
   } catch (e) {
@@ -244,10 +266,14 @@ export function photonSource(name: string, url: string): PlaceSource {
 export const PLACE_SOURCES: PlaceSource[] = [
   overpassSource('overpass-api.de', 'https://overpass-api.de/api/interpreter'),
   photonSource('photon.komoot.io', 'https://photon.komoot.io/reverse'),
-  overpassSource('overpass.private.coffee', 'https://overpass.private.coffee/api/interpreter'),
 ];
 
-/** Every source failed. `reasons` has one line per source, e.g. "overpass-api.de: error 502". */
+/** How far around the phone to look: wider when the fix is poor. */
+export function searchRadius(pos: Position): number {
+  return Math.min(Math.max(250, pos.accuracy + 100), 800);
+}
+
+/** Every source failed. `reasons` has one line per source, e.g. "overpass-api.de: error 502 (twice)". */
 export class NoPlacesError extends Error {
   constructor(readonly reasons: string[]) {
     super(`No map service answered (${reasons.join('; ')})`);
@@ -257,24 +283,34 @@ export class NoPlacesError extends Error {
 
 /**
  * Nearby places from whichever source answers first. Sources are asked in
- * order: the next one starts as soon as one fails, or alongside it once it has
- * had `hedgeMs` without answering. The first good answer wins and stops the
- * rest; if none comes, the error says why for each source.
+ * order: the next one starts as soon as nothing else is still trying, or
+ * alongside a slow one once it has had `hedgeMs`. A source that turned the
+ * query away (see SourceFailure) is asked once more `retryMs` later, while the
+ * others carry on. The first good answer wins and stops the rest; if none
+ * comes, the error says why for each source.
  */
-export function fetchOsmPlaces(pos: Position, signal?: AbortSignal, sources = PLACE_SOURCES, hedgeMs = 3000): Promise<OsmPlace[]> {
-  const radius = Math.min(Math.max(250, pos.accuracy + 100), 800);
+export function fetchOsmPlaces(
+  pos: Position,
+  signal?: AbortSignal,
+  sources = PLACE_SOURCES,
+  hedgeMs = 3000,
+  retryMs = 2000,
+): Promise<OsmPlace[]> {
+  const radius = searchRadius(pos);
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
     const running = new Set<AbortController>();
+    const retries = new Set<ReturnType<typeof setTimeout>>();
+    const firstWhy: string[] = [];
     const reasons: string[] = [];
-    let started = 0;
-    let failed = 0;
+    let next = 0; // the first source not yet asked
     let settled = false;
     let hedge: ReturnType<typeof setTimeout> | undefined;
 
     function settle() {
       settled = true;
       clearTimeout(hedge);
+      for (const t of retries) clearTimeout(t);
       signal?.removeEventListener('abort', onAbort);
       for (const c of running) c.abort();
     }
@@ -283,10 +319,7 @@ export function fetchOsmPlaces(pos: Position, signal?: AbortSignal, sources = PL
       settle();
       reject(signal?.reason ?? new DOMException('Aborted', 'AbortError'));
     }
-    function startNext() {
-      clearTimeout(hedge);
-      if (settled || started >= sources.length) return;
-      const i = started++;
+    function ask(i: number, again: boolean) {
       const source = sources[i];
       const ctrl = new AbortController();
       running.add(ctrl);
@@ -305,23 +338,294 @@ export function fetchOsmPlaces(pos: Position, signal?: AbortSignal, sources = PL
         (e: unknown) => {
           done();
           if (settled) return;
-          const why = ctrl.signal.aborted ? 'no answer in time' : e instanceof SourceFailure ? e.message : 'unexpected answer';
-          reasons[i] = `${source.name}: ${why}`;
-          failed++;
-          if (failed === sources.length) {
+          const timedOut = ctrl.signal.aborted;
+          const why = timedOut ? 'no answer in time' : e instanceof SourceFailure ? e.message : 'unexpected answer';
+          if (!again) firstWhy[i] = why;
+          const told = !again ? why : why === firstWhy[i] ? `${why} (twice)` : `${firstWhy[i]}, then ${why}`;
+          reasons[i] = `${source.name}: ${told}`;
+          if (!again && !timedOut && e instanceof SourceFailure && e.again) {
+            const t = setTimeout(() => {
+              retries.delete(t);
+              if (!settled) ask(i, true);
+            }, retryMs);
+            retries.add(t);
+          }
+          if (!running.size) startNext(); // nothing else is still trying
+          if (!running.size && !retries.size) {
             settle();
-            reject(new NoPlacesError(reasons));
-          } else if (failed === started) {
-            startNext(); // nothing else is still trying
+            reject(new NoPlacesError(reasons.filter(Boolean)));
           }
         },
       );
-      if (started < sources.length) hedge = setTimeout(startNext, hedgeMs);
+    }
+    function startNext() {
+      clearTimeout(hedge);
+      if (settled || next >= sources.length) return;
+      ask(next++, false);
+      if (next < sources.length) hedge = setTimeout(startNext, hedgeMs);
     }
 
     signal?.addEventListener('abort', onAbort);
     startNext();
   });
+}
+
+// ---------------------------------------------------------------- finding a place by name or postcode
+
+// For a place that isn't around the phone (a beer logged the next day, say).
+// Both are asked only on a tap, never as you type.
+
+/** `getJson` with a time limit: running out of time is a failure, not a cancel. */
+async function getJsonWithin(url: string, ms: number, outer?: AbortSignal): Promise<unknown> {
+  const ctrl = new AbortController();
+  const onAbort = () => ctrl.abort();
+  if (outer?.aborted) ctrl.abort();
+  outer?.addEventListener('abort', onAbort);
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  try {
+    return await getJson(url, { signal: ctrl.signal });
+  } catch (e) {
+    if (outer?.aborted || !ctrl.signal.aborted || e instanceof SourceFailure) throw e;
+    throw new SourceFailure('no answer in time');
+  } finally {
+    clearTimeout(timer);
+    outer?.removeEventListener('abort', onAbort);
+  }
+}
+
+/** A full UK postcode however it's typed ("ls63he"), written the usual way ("LS6 3HE"); otherwise null. */
+export function asPostcode(text: string): string | null {
+  const m = text.toUpperCase().replace(/\s+/g, '').match(/^([A-Z]{1,2}[0-9][A-Z0-9]?)([0-9][A-Z]{2})$/);
+  return m ? `${m[1]} ${m[2]}` : null;
+}
+
+export const POSTCODES_IO = 'https://api.postcodes.io/postcodes/';
+
+export interface PostcodeSpot {
+  postcode: string;
+  lat: number;
+  lng: number;
+}
+
+/**
+ * Where a UK postcode is, from postcodes.io (free, no key, open data from the
+ * ONS). Null when it isn't a postcode in use, or has no location.
+ */
+export async function findPostcode(postcode: string, signal?: AbortSignal, base = POSTCODES_IO): Promise<PostcodeSpot | null> {
+  let json: unknown;
+  try {
+    json = await getJsonWithin(base + encodeURIComponent(postcode), 8_000, signal);
+  } catch (e) {
+    if (e instanceof SourceFailure && e.status === 404) return null;
+    throw e;
+  }
+  const r = (json as { result?: { postcode?: unknown; latitude?: unknown; longitude?: unknown } } | null)?.result;
+  if (!r || typeof r.latitude !== 'number' || typeof r.longitude !== 'number') return null;
+  return { postcode: typeof r.postcode === 'string' ? r.postcode : postcode, lat: r.latitude, lng: r.longitude };
+}
+
+export const PHOTON_SEARCH = 'https://photon.komoot.io/api';
+
+/**
+ * Photon's search for the kinds of place the app knows. Places nearer the
+ * phone come first when its position is known; it's sent to 2 decimal places
+ * (about a kilometre), as that's all ranking needs.
+ */
+export function photonSearchUrl(base: string, query: string, near: Position | null): string {
+  const q = new URLSearchParams({ q: query.trim().slice(0, 100), limit: '15' });
+  if (near) {
+    q.set('lat', near.lat.toFixed(2));
+    q.set('lon', near.lng.toFixed(2));
+  }
+  for (const tag of Object.keys(PHOTON_KINDS)) q.append('osm_tag', tag);
+  return `${base}?${q}`;
+}
+
+/** Places on the map called something like `query` ("The Crown", "Crown Headingley"). */
+export async function searchPlacesByName(query: string, near: Position | null, signal?: AbortSignal, base = PHOTON_SEARCH): Promise<OsmPlace[]> {
+  return parsePhoton(await getJsonWithin(photonSearchUrl(base, query, near), 10_000, signal), false);
+}
+
+/**
+ * Places a search found, as rows for the place list, in the order found. One
+ * the group already has shows as the group's place. `from`: where distances
+ * are measured from, if anywhere.
+ */
+export function placeCandidates(places: OsmPlace[], venues: Venue[], from: Position | null): Candidate[] {
+  const byOsm = new Map<string, Venue>();
+  for (const v of venues) if (v.osm_type && v.osm_id != null) byOsm.set(`${v.osm_type}/${v.osm_id}`, v);
+  const out = new Map<string, Candidate>();
+  for (const p of places) {
+    const saved = byOsm.get(`${p.osm_type}/${p.osm_id}`);
+    const key = saved ? `v:${saved.id}` : `o:${p.osm_type}/${p.osm_id}`;
+    if (out.has(key)) continue;
+    out.set(key, {
+      key,
+      name: saved?.name ?? p.name,
+      kind: saved?.kind ?? p.kind,
+      lat: p.lat,
+      lng: p.lng,
+      address: saved?.address ?? p.address,
+      venue: saved,
+      osm: saved ? undefined : p,
+      distance: from ? haversine(from.lat, from.lng, p.lat, p.lng) : Infinity,
+      score: 0,
+      usedCount: 0,
+      isCurrent: false,
+    });
+  }
+  return [...out.values()];
+}
+
+// ---------------------------------------------------------------- is the phone there?
+
+/** A beer from this long ago can still be where the phone is: a pub session runs for hours. */
+export const HERE_MS = 4 * 3_600_000;
+/** A place typed in by hand has no position to check, so only a beer from about now counts. */
+export const HERE_TYPED_MS = 30 * 60_000;
+
+/** How far from the phone a place can be and still be where the phone is. */
+export function phoneReach(pos: Position): number {
+  return Math.max(150, pos.accuracy * 1.5);
+}
+
+/** Whether a beer at `drunkAt` (ms) is recent enough to have been drunk where the phone is now. */
+export function beerIsRecent(drunkAt: number, now = Date.now()): boolean {
+  return drunkAt >= now - HERE_MS && drunkAt <= now + 5 * 60_000;
+}
+
+/**
+ * Whether the phone's position says where a beer was drunk: the beer is from
+ * the last few hours and the place is within reach of the phone. `'typed'` is
+ * a place typed in by hand: it has no position of its own, so only a beer from
+ * about now counts. Only then is the phone's position saved with the log (and
+ * a typed place pinned there), and the places found around the phone shared
+ * with the group. A beer from yesterday, logged at home, must never save the
+ * home's position.
+ */
+export function phoneIsAt(
+  place: { lat: number | null; lng: number | null } | 'typed',
+  pos: Position | null,
+  drunkAt: number,
+  now = Date.now(),
+): boolean {
+  if (!pos || !beerIsRecent(drunkAt, now)) return false;
+  if (place === 'typed') return drunkAt >= now - HERE_TYPED_MS;
+  if (place.lat == null || place.lng == null) return false;
+  return haversine(pos.lat, pos.lng, place.lat, place.lng) <= phoneReach(pos);
+}
+
+// ---------------------------------------------------------------- remembered places
+
+// Places the map services found are kept on this phone, so that when every
+// service fails the place sheet still lists the pubs found near there before.
+// Only the places are kept (where the pubs are), never where the phone was:
+// the app promises a home's location is never saved.
+const PLACE_MEMORY = 'beer1000-places';
+const KEEP_MS = 90 * 24 * 3600_000;
+const KEEP_MAX = 1500;
+
+export type PlaceMemory = Record<string, OsmPlace & { seen: number }>;
+
+const placeKey = (p: OsmPlace) => `${p.osm_type}/${p.osm_id}`;
+
+/** `memory` with `found` added (or refreshed), minus places not seen for 90 days; the most recently seen 1,500 at most. */
+export function rememberPlaces(memory: PlaceMemory, found: OsmPlace[], now: number): PlaceMemory {
+  const all: PlaceMemory = { ...memory };
+  for (const p of found) all[placeKey(p)] = { ...p, seen: now };
+  const kept = Object.entries(all)
+    .filter(([, p]) => now - p.seen <= KEEP_MS)
+    .sort((a, b) => b[1].seen - a[1].seen)
+    .slice(0, KEEP_MAX);
+  return Object.fromEntries(kept);
+}
+
+/** Remembered places within the search radius of `pos`. */
+export function placesNear(memory: PlaceMemory, pos: Position, now: number): OsmPlace[] {
+  const radius = searchRadius(pos);
+  const out: OsmPlace[] = [];
+  for (const { seen, ...place } of Object.values(memory)) {
+    if (now - seen <= KEEP_MS && haversine(pos.lat, pos.lng, place.lat, place.lng) <= radius) out.push(place);
+  }
+  return out;
+}
+
+const OSM_TYPES: readonly unknown[] = ['node', 'way', 'relation'];
+const PLACE_KINDS: readonly unknown[] = ['pub', 'bar', 'brewery', 'restaurant', 'club', 'shop', 'hotel', 'other'];
+
+/** A whole place, as kept on the phone or sent by the group's list. */
+function isPlace(p: unknown): p is OsmPlace {
+  const q = p as Partial<OsmPlace> | null;
+  return (
+    !!q &&
+    typeof q === 'object' &&
+    OSM_TYPES.includes(q.osm_type) &&
+    typeof q.osm_id === 'number' &&
+    typeof q.name === 'string' &&
+    q.name.trim() !== '' &&
+    PLACE_KINDS.includes(q.kind) &&
+    Number.isFinite(q.lat) &&
+    Number.isFinite(q.lng) &&
+    (q.address == null || typeof q.address === 'string')
+  );
+}
+
+/** What was stored, minus anything that isn't a whole place (so a bad entry can't break the place sheet). */
+export function parsePlaceMemory(raw: string | null): PlaceMemory {
+  let v: unknown;
+  try {
+    v = JSON.parse(raw ?? '{}');
+  } catch {
+    return {};
+  }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+  const whole = (p: unknown): p is OsmPlace & { seen: number } => isPlace(p) && Number.isFinite((p as { seen?: unknown }).seen);
+  return Object.fromEntries(Object.entries(v).filter(([, p]) => whole(p))) as PlaceMemory;
+}
+
+/** The group's shared places (map_places_near), minus anything that isn't a whole place. */
+export function parseSharedPlaces(data: unknown): OsmPlace[] {
+  if (!Array.isArray(data)) return [];
+  return data.filter(isPlace).map((p) => ({
+    osm_type: p.osm_type,
+    osm_id: p.osm_id,
+    name: p.name.trim(),
+    kind: p.kind,
+    lat: p.lat,
+    lng: p.lng,
+    address: p.address ?? null,
+  }));
+}
+
+/** Places from several lists, each place once (the first list's copy wins). */
+export function mergePlaces(...lists: OsmPlace[][]): OsmPlace[] {
+  const seen = new Set<string>();
+  const out: OsmPlace[] = [];
+  for (const list of lists) {
+    for (const p of list) {
+      const k = placeKey(p);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(p);
+    }
+  }
+  return out;
+}
+
+export function loadPlaceMemory(): PlaceMemory {
+  try {
+    return parsePlaceMemory(localStorage.getItem(PLACE_MEMORY));
+  } catch {
+    return {}; // no storage (private mode)
+  }
+}
+
+export function savePlaceMemory(memory: PlaceMemory): void {
+  try {
+    localStorage.setItem(PLACE_MEMORY, JSON.stringify(memory));
+  } catch {
+    /* storage full or private mode: the sheet just has less to show offline */
+  }
 }
 
 const KIND_PENALTY: Record<VenueKind, number> = {

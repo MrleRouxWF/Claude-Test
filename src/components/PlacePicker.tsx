@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { normText } from '../lib/normalize';
+import { PlaceSearchError, type PlaceSearchResult } from '../lib/placeSearch';
 import type { Venue, VenueKind, VenueRef } from '../lib/types';
 import { uuid } from '../lib/uuid';
-import { distanceText, type Candidate, type OsmPlace, type Position } from '../lib/venues';
+import { asPostcode, distanceText, phoneIsAt, type Candidate, type OsmPlace, type Position } from '../lib/venues';
 import { Banner, Sheet } from './common';
 import { Icon } from './Icon';
 
@@ -58,7 +59,31 @@ export function sameChoice(a: PlaceChoice, b: PlaceChoice): boolean {
   return true;
 }
 
-/** What log_beer is sent. Details travel with ids so a place made offline still resolves. */
+/**
+ * Whether the phone's position says where this beer was drunk (see
+ * phoneIsAt): only then is it saved with the log, a place typed in by hand
+ * pinned there, and what the map found around the phone shared with the group
+ * (migration 0003). Never for Home or No place.
+ */
+export function choiceIsHere(p: PlaceChoice, pos: Position | null, drunkAt: string, now = Date.now()): boolean {
+  const at = Date.parse(drunkAt);
+  switch (p.kind) {
+    case 'none':
+    case 'home':
+      return false;
+    case 'custom':
+      return phoneIsAt('typed', pos, at, now);
+    case 'venue':
+      return p.venue.kind !== 'home' && phoneIsAt(p.venue, pos, at, now);
+    case 'osm':
+      return phoneIsAt(p.place, pos, at, now);
+  }
+}
+
+/**
+ * What log_beer is sent. Details travel with ids so a place made offline still
+ * resolves. `pos`: where a place typed in by hand is pinned (null: nowhere).
+ */
 export function venueRef(p: PlaceChoice, pos: Position | null): VenueRef {
   switch (p.kind) {
     case 'none':
@@ -101,15 +126,18 @@ interface RowProps {
   osm: OsmState;
   /** how many candidate places are nearby (shown when none was picked) */
   nearby?: number;
+  /** the beer is from earlier: where the phone is now doesn't say where it was */
+  earlier?: boolean;
   onOpen: () => void;
 }
 
 /** The one-line summary on the log screen. */
-export function PlaceRow({ choice, auto, distance, loc, osm, nearby, onOpen }: RowProps) {
+export function PlaceRow({ choice, auto, distance, loc, osm, nearby, earlier, onOpen }: RowProps) {
   let sub: string;
   if (choice.kind !== 'none') {
     sub = [auto ? 'Picked from your location' : null, distance != null ? distanceText(distance) : null].filter(Boolean).join(' · ');
-  } else if (loc === 'finding' || osm === 'loading') sub = 'Finding where you are…';
+  } else if (earlier) sub = 'This beer is from earlier: tap to pick where you were';
+  else if (loc === 'finding' || osm === 'loading') sub = 'Finding where you are…';
   else if (loc === 'denied') sub = 'Location is off: pick the place yourself';
   else if (loc === 'error') sub = 'Couldn’t get your location';
   else if (osm === 'error') sub = 'Nearby places didn’t load: tap to pick';
@@ -139,81 +167,215 @@ interface SheetProps {
   osm: OsmState;
   /** why the map lookup failed, one reason per service */
   osmWhy?: string | null;
+  /** the lookup failed, and the list has places found near here before (by this phone or the group) */
+  remembered?: boolean;
+  /** the beer is from earlier than a few hours ago: the first list is where the phone is now */
+  earlier?: boolean;
+  /** what happens to the position of a place typed in by hand */
+  customNote: string;
+  /** searches the map by name or postcode, on a tap */
+  onSearch: (query: string, signal: AbortSignal) => Promise<PlaceSearchResult>;
   onRetry: () => void;
   onPick: (p: PlaceChoice) => void;
   onClose: () => void;
 }
 
-export function PlaceSheet({ value, candidates, venues, loc, osm, osmWhy, onRetry, onPick, onClose }: SheetProps) {
+function CandidateRow({ c, value, withAddress, onPick }: { c: Candidate; value: PlaceChoice; withAddress?: boolean; onPick: (p: PlaceChoice) => void }) {
+  const choice = candidateChoice(c);
+  const on = sameChoice(choice, value);
+  return (
+    <button className="item" onClick={() => onPick(choice)} aria-pressed={on}>
+      <Icon name="pin" />
+      <span className="grow" style={{ minWidth: 0 }}>
+        <span className="ellipsis" style={{ display: 'block', fontWeight: 600 }}>
+          {c.name}
+        </span>
+        <span className="small muted ellipsis" style={{ display: 'block' }}>
+          {[
+            KIND_LABEL[c.kind],
+            withAddress ? c.address : null,
+            distanceText(c.distance),
+            c.isCurrent ? 'where you last logged' : c.usedCount ? `used ${c.usedCount}×` : null,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </span>
+      </span>
+      {on && <Icon name="check" />}
+    </button>
+  );
+}
+
+export function PlaceSheet(props: SheetProps) {
+  const { value, candidates, venues, loc, osm, osmWhy, remembered, earlier, customNote, onSearch, onRetry, onPick, onClose } = props;
   const [custom, setCustom] = useState(false);
   const [name, setName] = useState('');
   const [kind, setKind] = useState<VenueKind>('pub');
   const [search, setSearch] = useState('');
+  const [found, setFound] = useState<PlaceSearchResult | null>(null);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const searchRef = useRef<AbortController | null>(null);
+  useEffect(() => () => searchRef.current?.abort(), []);
+  const resultsRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (found || searchError) resultsRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }, [found, searchError]);
 
+  const query = search.trim();
+  const postcode = asPostcode(query);
   const saved = useMemo(() => {
     const q = normText(search);
     const list = venues.filter((v) => v.kind !== 'home');
     return (q ? list.filter((v) => normText(v.name).includes(q)) : []).slice(0, 8);
   }, [venues, search]);
 
+  async function searchMap() {
+    if (query.length < 2 || searching) return;
+    searchRef.current?.abort();
+    const ctrl = new AbortController();
+    searchRef.current = ctrl;
+    setSearching(true);
+    setSearchError(null);
+    setFound(null);
+    try {
+      const result = await onSearch(query, ctrl.signal);
+      if (!ctrl.signal.aborted) setFound(result);
+    } catch (e) {
+      if (ctrl.signal.aborted) return;
+      setSearchError(e instanceof PlaceSearchError ? e.message : 'Couldn’t search the map. Try again in a minute.');
+    } finally {
+      if (!ctrl.signal.aborted) setSearching(false);
+    }
+  }
+
   const pick = (p: PlaceChoice) => {
     onPick(p);
     onClose();
   };
 
-  return (
-    <Sheet title="Where are you?" onClose={onClose}>
-      <div className="stack">
-        {(loc === 'finding' || osm === 'loading') && (
-          <Banner kind="info" icon="pin">
-            Finding nearby pubs…
-          </Banner>
-        )}
-        {loc === 'denied' && (
-          <Banner kind="warn">Location is switched off for this app, so places can’t be found automatically. Pick one below.</Banner>
-        )}
-        {osm === 'error' && (
-          <Banner kind="warn">
-            <div>Couldn’t load nearby places: no signal, or the free map services are busy. Places your group has used still show.</div>
-            {osmWhy && (
-              <div className="small" style={{ marginTop: 6, overflowWrap: 'anywhere' }}>
-                {osmWhy}
-              </div>
-            )}
-            <button className="btn small" style={{ marginTop: 8 }} onClick={onRetry}>
-              Try again
-            </button>
-          </Banner>
-        )}
-
-        {candidates.length > 0 && (
-          <div className="list">
-            {candidates.map((c) => {
-              const choice = candidateChoice(c);
-              const on = sameChoice(choice, value);
-              return (
-                <button key={c.key} className="item" onClick={() => pick(choice)} aria-pressed={on}>
-                  <Icon name="pin" />
-                  <span className="grow" style={{ minWidth: 0 }}>
-                    <span className="ellipsis" style={{ display: 'block', fontWeight: 600 }}>
-                      {c.name}
-                    </span>
-                    <span className="small muted ellipsis" style={{ display: 'block' }}>
-                      {[
-                        KIND_LABEL[c.kind],
-                        distanceText(c.distance),
-                        c.isCurrent ? 'where you last logged' : c.usedCount ? `used ${c.usedCount}×` : null,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </span>
-                  </span>
-                  {on && <Icon name="check" />}
-                </button>
-              );
-            })}
+  // For a beer from earlier, finding the place comes first: where the phone is
+  // now is only a guess at where it was.
+  const nearbyPart = (
+    <>
+      {(loc === 'finding' || osm === 'loading') && (
+        <Banner kind="info" icon="pin">
+          Finding nearby pubs…
+        </Banner>
+      )}
+      {loc === 'denied' && (
+        <Banner kind="warn">Location is switched off for this app, so places can’t be found automatically. Pick one below.</Banner>
+      )}
+      {osm === 'error' && (
+        <Banner kind="warn">
+          <div>
+            Couldn’t load nearby places: no signal, or the free map services are busy.{' '}
+            {remembered
+              ? 'Showing places found here before, and places your group has used.'
+              : 'Places your group has used still show.'}
           </div>
-        )}
+          {osmWhy && (
+            <div className="small" style={{ marginTop: 6, overflowWrap: 'anywhere' }}>
+              {osmWhy}
+            </div>
+          )}
+          <button className="btn small" style={{ marginTop: 8 }} onClick={onRetry}>
+            Try again
+          </button>
+        </Banner>
+      )}
+
+      {candidates.length > 0 && (
+        <>
+          {earlier && <div className="small muted">Near you now</div>}
+          <div className="list">
+            {candidates.map((c) => (
+              <CandidateRow key={c.key} c={c} value={value} onPick={pick} />
+            ))}
+          </div>
+        </>
+      )}
+    </>
+  );
+  const findPart = (
+    <>
+      <label className="field">
+        Find a place
+        <input
+          className="input"
+          type="search"
+          enterKeyHint="search"
+          value={search}
+          onChange={(e) => {
+            // results and errors are for the words searched: clear them when the words change
+            searchRef.current?.abort();
+            setSearch(e.target.value);
+            setFound(null);
+            setSearchError(null);
+            setSearching(false);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              void searchMap();
+            }
+          }}
+          placeholder="A name, or a postcode"
+        />
+        <span className="small muted">Places the group has used show as you type. For anywhere else, search the map.</span>
+      </label>
+      {saved.length > 0 && (
+        <div className="list">
+          {saved.map((v) => (
+            <button key={v.id} className="item" onClick={() => pick({ kind: 'venue', venue: v })}>
+              <Icon name="pin" />
+              <span className="grow" style={{ minWidth: 0 }}>
+                <span className="ellipsis" style={{ display: 'block', fontWeight: 600 }}>
+                  {v.name}
+                </span>
+                <span className="small muted ellipsis" style={{ display: 'block' }}>
+                  {[KIND_LABEL[v.kind], v.address].filter(Boolean).join(' · ')}
+                </span>
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {query.length >= 2 && (
+        <button className="btn block" disabled={searching} onClick={() => void searchMap()}>
+          <Icon name="search" size={18} /> {postcode ? `Find places near ${postcode}` : `Search the map for “${query}”`}
+        </button>
+      )}
+      {(searching || searchError || found) && (
+        <div ref={resultsRef} className="stack" style={{ scrollMarginTop: 12 }}>
+          {searching && (
+            <Banner kind="info" icon="search">
+              Searching the map…
+            </Banner>
+          )}
+          {searchError && <Banner kind="warn">{searchError}</Banner>}
+          {found && (
+            <>
+              <div className="small muted">{found.heading}</div>
+              {found.note && <Banner kind="warn">{found.note}</Banner>}
+              <div className="list">
+                {found.candidates.map((c) => (
+                  <CandidateRow key={c.key} c={c} value={value} withAddress onPick={pick} />
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </>
+  );
+
+  return (
+    <Sheet title={earlier ? 'Where were you?' : 'Where are you?'} onClose={onClose}>
+      <div className="stack">
+        {earlier ? findPart : nearbyPart}
+        {earlier && nearbyPart}
 
         <div className="list">
           <button className="item" onClick={() => pick({ kind: 'home' })} aria-pressed={value.kind === 'home'}>
@@ -233,27 +395,7 @@ export function PlaceSheet({ value, candidates, venues, loc, osm, osmWhy, onRetr
           </button>
         </div>
 
-        <label className="field">
-          Search places the group has used
-          <input className="input" type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="e.g. The Crown" />
-        </label>
-        {saved.length > 0 && (
-          <div className="list">
-            {saved.map((v) => (
-              <button key={v.id} className="item" onClick={() => pick({ kind: 'venue', venue: v })}>
-                <Icon name="pin" />
-                <span className="grow" style={{ minWidth: 0 }}>
-                  <span className="ellipsis" style={{ display: 'block', fontWeight: 600 }}>
-                    {v.name}
-                  </span>
-                  <span className="small muted ellipsis" style={{ display: 'block' }}>
-                    {[KIND_LABEL[v.kind], v.address].filter(Boolean).join(' · ')}
-                  </span>
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
+        {!earlier && findPart}
 
         {!custom ? (
           <button className="btn block" onClick={() => setCustom(true)}>
@@ -272,7 +414,7 @@ export function PlaceSheet({ value, candidates, venues, loc, osm, osmWhy, onRetr
                 </button>
               ))}
             </div>
-            <div className="small muted">It’s saved at your current location so it shows up next time you’re there.</div>
+            <div className="small muted">{customNote}</div>
             <button
               className="btn primary block"
               disabled={!name.trim()}

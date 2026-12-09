@@ -9,7 +9,7 @@ export interface StyleFamily {
 export const STYLE_FAMILIES: StyleFamily[] = [
   { family: 'Lager', styles: ['Lager', 'Pilsner', 'Helles', 'Dark Lager', 'Märzen', 'Bock'] },
   { family: 'Pale & IPA', styles: ['Pale Ale', 'Session IPA', 'IPA', 'Hazy IPA', 'Double IPA', 'West Coast IPA'] },
-  { family: 'British ale', styles: ['Bitter', 'Best Bitter', 'ESB', 'Golden Ale', 'Mild', 'Brown Ale', 'Amber Ale', 'Red Ale', 'Old Ale', 'Scotch Ale'] },
+  { family: 'British ale', styles: ['Bitter', 'Best Bitter', 'ESB', 'Golden Ale', 'Blonde', 'Mild', 'Brown Ale', 'Amber Ale', 'Red Ale', 'Old Ale', 'Scotch Ale'] },
   { family: 'Stout & porter', styles: ['Stout', 'Porter', 'Imperial Stout', 'Milk Stout', 'Oatmeal Stout'] },
   { family: 'Wheat', styles: ['Wheat Beer', 'Hefeweizen', 'Witbier'] },
   { family: 'Sour & wild', styles: ['Sour', 'Gose', 'Berliner Weisse', 'Lambic', 'Gueuze', 'Wild Ale'] },

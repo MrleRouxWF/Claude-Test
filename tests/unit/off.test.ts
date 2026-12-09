@@ -86,6 +86,8 @@ describe('reading ABV and style', () => {
     ['Old Rosie Cider', 'Cider'],
     ['Westmalle Tripel', 'Tripel'],
     ['Erdinger Weissbier', 'Hefeweizen'],
+    ['Hop Garden Blonde Ale', 'Blonde'],
+    ['Leffe Blonde', null], // a name that only says “blonde” leaves it to the categories
     ['Old Peculier', null],
     ['Sourdough', null], // “sour” only as a whole word
   ])('%s → %s', (name, style) => {
@@ -94,6 +96,12 @@ describe('reading ABV and style', () => {
 
   it('falls back to the categories', () => {
     expect(guessStyle('Old Peculier', undefined, 'old ales | british beers')).toBe('Old Ale');
+  });
+
+  it('reads “blond beers” as Blonde, unless the categories say lager or abbey', () => {
+    expect(guessStyle('Saltaire Blonde', undefined, 'blond beers')).toBe('Blonde');
+    expect(guessStyle('Leffe Blonde', undefined, 'belgian beers | abbey beers | blond beers')).toBe('Belgian Blonde');
+    expect(guessStyle('Kronenbourg 1664', undefined, 'lagers | blond beers')).toBe('Lager');
   });
 
   it('only guesses styles the app offers', () => {
