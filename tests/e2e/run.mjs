@@ -117,7 +117,8 @@ async function step(name, fn) {
 
 const fake = await startFakeSupabase({ port: 54331 });
 const site = await serveDist({ dir: join(root, 'dist'), port: 4174, config: { supabaseUrl: fake.url, supabaseAnonKey: fake.anonKey } });
-const browser = await chromium.launch();
+// a fake camera (a moving test pattern) that needs no permission prompt
+const browser = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
 const phone = devices['Pixel 7'];
 
 async function newPhone() {
@@ -1113,6 +1114,82 @@ await step('places typed in by hand are listed once when the map finds them, and
   await context.route(/overpass/, (route) => route.fulfill(json(OSM)));
 });
 
+await step('on Android the camera opens inside the app: its photo is saved with the log, and the camera is off as soon as it closes', async () => {
+  const page = A.page;
+  await nav(page, '#/');
+  await openLog(page);
+  // keep hold of every camera stream the app opens, to check each one is stopped
+  await page.evaluate(() => {
+    const media = navigator.mediaDevices;
+    const open = media.getUserMedia.bind(media);
+    window.__streams = [];
+    media.getUserMedia = async (c) => {
+      const s = await open(c);
+      window.__streams.push(s);
+      return s;
+    };
+  });
+  const allStopped = () => page.evaluate(() => window.__streams.every((s) => s.getTracks().every((t) => t.readyState === 'ended')));
+  const live = () => page.waitForFunction(() => document.querySelector('.camera video')?.videoWidth > 0);
+  const camera = page.getByRole('dialog', { name: 'Camera' });
+
+  // Cancel: nothing taken, camera off
+  await page.getByRole('button', { name: 'Camera', exact: true }).click();
+  await live();
+  await camera.getByRole('button', { name: 'Cancel' }).click();
+  await camera.waitFor({ state: 'detached' });
+  assert.ok(await allStopped(), 'camera off after Cancel');
+  assert.equal(await page.getByRole('img', { name: 'Your beer' }).count(), 0);
+
+  // take the photo
+  await page.getByRole('button', { name: 'Camera', exact: true }).click();
+  await live();
+  await camera.getByRole('button', { name: 'Take the photo' }).click();
+  await camera.waitFor({ state: 'detached' });
+  await page.getByRole('img', { name: 'Your beer' }).waitFor();
+  assert.ok(await allStopped(), 'camera off once the photo is taken');
+  assert.equal(await page.evaluate(() => window.__streams.length), 2);
+
+  const [{ n: before }] = await q(`select count(*)::int n from public.logs where photo_path is not null and thumb_path is not null`);
+  const uploads = fake.stats.uploads;
+  await page.getByLabel('Search beers').fill('kernel table');
+  await page.getByRole('button', { name: /Table Beer/ }).first().click();
+  await pickRating(page, 7);
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await eventually(`select count(*)::int n from public.logs where photo_path is not null and thumb_path is not null and photo_path <> 'pending'`, [{ n: before + 1 }]);
+  await noPending(page);
+  assert.equal(fake.stats.uploads, uploads + 2, 'photo + thumbnail uploaded');
+});
+
+await step('the barcode button uses the same camera; “Camera app”, and a camera the phone won’t share, hand over to the camera app', async () => {
+  const page = A.page;
+  await nav(page, '#/');
+  await openLog(page);
+  const camera = page.getByRole('dialog', { name: 'Camera' });
+
+  await page.getByRole('button', { name: 'Scan a barcode' }).click();
+  await camera.getByText('Get close, with the barcode flat and sharp.').waitFor();
+  let chooser = page.waitForEvent('filechooser');
+  await camera.getByRole('button', { name: 'Camera app' }).click();
+  assert.equal(await (await chooser).element().evaluate((el) => el.hasAttribute('data-barcode')), true);
+  await camera.waitFor({ state: 'detached' });
+
+  // the camera is blocked: say why, keep the shutter off, offer the camera app
+  await page.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('Permission denied', 'NotAllowedError'));
+  });
+  await page.getByRole('button', { name: 'Camera', exact: true }).click();
+  await camera.getByText('The camera is blocked for this app. Allow it in the browser’s site settings, or use the camera app.').waitFor();
+  assert.equal(await camera.getByRole('button', { name: 'Take the photo' }).isDisabled(), true);
+  chooser = page.waitForEvent('filechooser');
+  await camera.getByRole('button', { name: 'Camera app' }).click();
+  const input = (await chooser).element();
+  assert.equal(await input.evaluate((el) => el.getAttribute('capture')), 'environment');
+  assert.equal(await input.evaluate((el) => el.hasAttribute('data-barcode')), false);
+  await camera.waitFor({ state: 'detached' });
+  await page.reload(); // the phone's own camera again
+});
+
 if (SHOTS) await screenshots();
 
 await browser.close();
@@ -1150,6 +1227,20 @@ async function screenshots() {
   await pickRating(A.page, 9);
   await A.page.getByRole('button', { name: /The Crown/ }).waitFor();
   await A.page.screenshot({ path: join(out, 'log-light.png'), fullPage: true });
+  // the camera inside the app (Chromium's fake camera), then the same with the camera blocked
+  const camera = A.page.getByRole('dialog', { name: 'Camera' });
+  await A.page.getByRole('button', { name: 'Retake' }).click();
+  await A.page.waitForFunction(() => document.querySelector('.camera video')?.videoWidth > 0);
+  await A.page.waitForTimeout(300);
+  await A.page.screenshot({ path: join(out, 'camera.png') });
+  await camera.getByRole('button', { name: 'Cancel' }).click();
+  await A.page.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('Permission denied', 'NotAllowedError'));
+  });
+  await A.page.getByRole('button', { name: 'Retake' }).click();
+  await camera.getByText(/The camera is blocked/).waitFor();
+  await A.page.screenshot({ path: join(out, 'camera-blocked.png') });
+  await camera.getByRole('button', { name: 'Cancel' }).click();
   console.log(`  screenshots in ${out}`);
 }
 

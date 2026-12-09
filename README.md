@@ -24,7 +24,9 @@ It is a web app you add to your home screen (a PWA): no app store, nothing to pa
   earlier (the next day, say)? Set the time under *Time, price and notes* and nothing is picked from where you are
   now: find the place by its name or postcode instead. A place someone typed in by hand (because the map was down,
   say) is listed once, under the group’s name for it, when the map finds it, and the first time it’s picked there it
-  is linked to the map, so the same pub never ends up in the list twice.
+  is linked to the map, so the same pub never ends up in the list twice. On Android the camera opens inside the app
+  (Android can close the app while its own camera app is open, and the photo is lost); *Camera app* switches to the
+  phone’s camera app anyway.
 - **Finding a beer you haven’t had.** Tap the barcode button and photograph the barcode on a can or bottle, or
   type a name and tap *Search Open Food Facts*: the beer’s name, brewery, style and ABV are filled in from
   [Open Food Facts](https://world.openfoodfacts.org), the free food and drink database, for you to check before
@@ -259,7 +261,8 @@ Then tap the sync button on Home (the circular arrows), or reopen the app.
 
 - Nothing is visible without signing in, and only members of the group can sign in.
 - **Photos** are re-encoded on the phone, which strips the location and camera details hidden inside them. They are
-  stored privately and shown through links that expire.
+  stored privately and shown through links that expire. The camera inside the app is on only while it’s open on the
+  screen.
 - **Location:** the phone’s GPS position is used to find the pub. A log keeps the phone’s position only when you log
   a beer where you are: one from the last few hours, at a place near the phone. **Logs at Home or with no place
   store none**, and neither does a beer from earlier logged from somewhere else (so a beer from last night, logged
@@ -317,7 +320,7 @@ server reads first.
 | Where | What |
 | --- | --- |
 | `src/screens/` | Home, Log (new and edit), Beers, Beer, Lists, Person, Place, Stats, Me, sign-in |
-| `src/components/` | Beer and place pickers, charts, shared bits, icons |
+| `src/components/` | Beer and place pickers, the camera, charts, shared bits, icons |
 | `src/lib/sync.ts` | Talking to Supabase; the offline outbox (IndexedDB) and its retry rules |
 | `src/lib/store.ts` | App state, and merging uploaded data with logs still waiting to upload |
 | `src/lib/stats.ts` | Every number: rules, finds, pace, leaderboard, breakdowns, fun facts |
@@ -326,6 +329,7 @@ server reads first.
 | `src/lib/lists.ts` | Reading pasted beer lists (festival programmes, tap lists, spreadsheets) and matching them to the group’s beers |
 | `src/data/starterLists.ts`, `src/lib/starter.ts` | The starter lists that come with the app, and reading them |
 | `src/lib/off.ts`, `barcode.ts` | Open Food Facts search and barcode lookup; reading barcodes from photos |
+| `src/lib/photos.ts`, `camera.ts` | Shrinking photos on the phone; when the camera opens inside the app (Android) |
 | `supabase/migrations/` | Tables, security rules, functions, storage |
 | `scripts/` | Backend setup, local test Postgres, icon rendering |
 | `tests/` | Unit, database and end-to-end tests, and the fake backend |

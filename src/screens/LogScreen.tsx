@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BeerPicker, choiceAbv, choiceStyle, fromListItem, type BeerChoice, type Prefill } from '../components/BeerPicker';
+import { CameraView } from '../components/CameraView';
 import { Banner, Confirm, Topbar, useSignedUrl } from '../components/common';
 import { Icon } from '../components/Icon';
 import {
@@ -17,6 +18,7 @@ import {
 } from '../components/PlacePicker';
 import { clockTime, money } from '../lib/format';
 import { useAllLists, useLocal } from '../lib/hooks';
+import { inAppCamera } from '../lib/camera';
 import { compressPhoto, type Compressed } from '../lib/photos';
 import { back, replace, useRoute } from '../lib/router';
 import { starterList } from '../lib/starter';
@@ -146,6 +148,7 @@ export function LogScreen({ editId }: { editId?: string }) {
   const [photo, setPhoto] = useState<Compressed | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
+  const [camera, setCamera] = useState(false);
   const cameraRef = useRef<HTMLInputElement>(null);
   const libraryRef = useRef<HTMLInputElement>(null);
   const preview = useMemo(() => (photo ? URL.createObjectURL(photo.photo) : null), [photo]);
@@ -154,10 +157,20 @@ export function LogScreen({ editId }: { editId?: string }) {
   const existingPhoto = photo ? null : editing?.local_thumb ?? existingRemote;
   const hasPhoto = !!photo || !!editing?.photo_path;
 
+  /** The camera inside the app on Android (see lib/camera.ts), the camera app elsewhere. */
+  function openCamera() {
+    if (photoBusy) return;
+    if (inAppCamera()) setCamera(true);
+    else cameraRef.current?.click();
+  }
+
   async function onPhoto(input: HTMLInputElement | null) {
     const file = input?.files?.[0];
     if (input) input.value = '';
-    if (!file) return;
+    if (file) await keepPhoto(file);
+  }
+
+  async function keepPhoto(file: Blob) {
     setPhotoBusy(true);
     setPhotoError(null);
     try {
@@ -419,7 +432,7 @@ export function LogScreen({ editId }: { editId?: string }) {
       <div className="stack" style={{ gap: 18 }}>
         {/* photo */}
         <section>
-          <div className="photo-pick" onClick={() => !photoBusy && cameraRef.current?.click()}>
+          <div className="photo-pick" onClick={openCamera}>
             {shownPhoto ? (
               <img src={shownPhoto} alt="Your beer" />
             ) : (
@@ -431,7 +444,7 @@ export function LogScreen({ editId }: { editId?: string }) {
             )}
           </div>
           <div className="row" style={{ marginTop: 8 }}>
-            <button className="btn small" onClick={() => cameraRef.current?.click()} disabled={photoBusy}>
+            <button className="btn small" onClick={openCamera} disabled={photoBusy}>
               <Icon name="camera" size={18} /> {shownPhoto ? 'Retake' : 'Camera'}
             </button>
             <button className="btn small" onClick={() => libraryRef.current?.click()} disabled={photoBusy}>
@@ -445,6 +458,19 @@ export function LogScreen({ editId }: { editId?: string }) {
           </div>
           <input ref={cameraRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => void onPhoto(e.currentTarget)} />
           <input ref={libraryRef} type="file" accept="image/*" hidden onChange={(e) => void onPhoto(e.currentTarget)} />
+          {camera && (
+            <CameraView
+              onTaken={(file) => {
+                setCamera(false);
+                void keepPhoto(file);
+              }}
+              onCameraApp={() => {
+                setCamera(false);
+                cameraRef.current?.click();
+              }}
+              onClose={() => setCamera(false)}
+            />
+          )}
           {photoError && (
             <div style={{ marginTop: 8 }}>
               <Banner kind="bad">{photoError}</Banner>

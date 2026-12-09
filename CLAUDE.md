@@ -110,6 +110,13 @@ Run all four checks before pushing. Look at the `--shots` screenshots after visu
   change); a result whose key matches a group beer picks that beer instead. Barcode photos are decoded on the phone:
   the built-in `BarcodeDetector` where it exists (Android Chrome), else ZXing’s wasm, loaded from this site on the
   first scan (never from its default CDN) and cached by the service worker. The e2e run mocks `openfoodfacts.org`.
+- **On Android the camera opens inside the app** (`src/lib/camera.ts`, `src/components/CameraView.tsx`): with
+  `<input capture>` Android hands over to the camera app and can close the browser meanwhile, so the photo never comes
+  back (seen on a member’s phone in December 2026). `inAppCamera()` picks it for Android over HTTPS with
+  `getUserMedia`; other phones keep the file input (on an iPhone the camera opens over the page). The view saves the
+  video frame on screen, and stops the camera as soon as a photo is taken, while the page is hidden and on close.
+  *Camera app* falls back to the file inputs, which stay in the DOM (the e2e run sets files on them directly). Photos
+  and barcode scans share it. The e2e run uses Chromium’s fake camera (`--use-fake-device-for-media-stream`).
 - **Migrations:** `0001_init.sql` to `0004_link_typed_places.sql` are live; never edit them. Add `0005_….sql` etc.
   (change a function they define by redefining it in the new file, as 0004 does), test locally, apply it (setup
   script or connector) and record the file name in `private.schema_migrations`. Check what landed by comparing `md5(prosrc)` per function with a local load of the
