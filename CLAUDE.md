@@ -65,7 +65,13 @@ Run all four checks before pushing. Look at the `--shots` screenshots after visu
   04:00–04:00 local time (`beerDayKey`, correct on clock-change nights). The leaderboard ranks by first finds, which
   sum to the group total.
 - **Pub auto-pick only when confident** (`rankCandidates`): within reach, and a clear margin over the runner-up, or
-  you’re still where your last log was. Never override a place the user chose.
+  you’re still where your last log was. Never override a place the user chose. Only for a beer from the last 4 hours
+  (`beerIsRecent`): setting the time further back clears an automatic pick, and the sheet asks “Where were you?”.
+- **The phone’s position only describes a log made where the phone is** (`phoneIsAt`, `choiceIsHere`): a beer from
+  the last 4 hours at a place within `phoneReach` (150 m, or 1.5× the accuracy), or a typed-in place for a beer from
+  the last 30 minutes. Only then is the position saved with the log, a typed-in place pinned there, and the lookup
+  shared with the group. Home, No place and everything else save no position: a beer from last night logged from home
+  must never save the home’s position. Edits keep the position the log was saved with.
 - **Nearby places never depend on one server** (`fetchOsmPlaces` in `src/lib/venues.ts`). The free OpenStreetMap
   services are unreliable (late 2026: overpass-api.de turning most requests away with 502s), so sources are asked in
   turn (Overpass → Photon), the next one starts after a failure or 3 s, and the first good answer wins. A source that
@@ -78,11 +84,16 @@ Run all four checks before pushing. Look at the `--shots` screenshots after visu
   `/overpass/` and `/photon/`: this container can’t reach them.
 - **The group’s map places** (`0003`, `public.map_places`): OpenStreetMap places only (type/id, name, kind, lat/lng,
   address, `seen_on` date). No user id, no time of day, never a phone’s position. A phone shares the places from its
-  last lookup only after saving a *new* log at a place (`sharesPlaces`: OSM, typed-in or a non-home venue), once per
-  lookup, never for Home or No place, so they never reveal more than the log itself (Home logs store no coordinates).
-  They are read (`map_places_near`) only when every map service fails, after the phone’s own memory, and merged with
-  it. Both calls are best effort: no error is ever shown. `save_map_places` takes up to 100, skips bad items one by
-  one, and drops places not seen for a year.
+  last lookup only after saving a *new* log where the phone is (`choiceIsHere`), once per lookup, never for Home or No
+  place, so they never reveal more than the log itself (which keeps the same position). They are read
+  (`map_places_near`) only when every map service fails, after the phone’s own memory, and merged with it. Both calls
+  are best effort: no error is ever shown. `save_map_places` takes up to 100, skips bad items one by one, and drops
+  places not seen for a year.
+- **Finding a place away from the phone** (`src/lib/placeSearch.ts`) is asked only on a tap. A full UK postcode
+  (`asPostcode`) goes to postcodes.io (`findPostcode`; free, no key, CORS), then the usual nearby lookup runs around
+  it (400 m) with the same fallbacks; anything else is Photon’s search (`/api`, the same kinds, the phone’s position
+  to 2 decimal places for ranking only). Results the group already has show as its venues; venues match on OSM
+  type/id, so a place found by search never duplicates one. The e2e run mocks `api.postcodes.io` and Photon’s `/api`.
 - **Open Food Facts is asked only on a tap** (`src/lib/off.ts`): its limits are about 10 searches and 15 product
   reads a minute per IP, and its docs say search isn’t for search-as-you-type. `searchOff` keeps a per-phone log and
   stops at 9 a minute. What it returns only prefills the new-beer form (`kind: 'new'`, same `log_beer` path, no schema

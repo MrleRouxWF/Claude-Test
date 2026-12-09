@@ -20,7 +20,9 @@ It is a web app you add to your home screen (a PWA): no app store, nothing to pa
   save. You can also record the measure, how it was served, the price and a note. The time is recorded
   automatically, and so is the place: the app looks up pubs, bars and breweries near you on OpenStreetMap. It only
   picks one for you when it is clearly the closest; otherwise it asks. When the free map services are down, it lists
-  the places your phone found there before and the places the group’s phones have found nearby.
+  the places your phone found there before and the places the group’s phones have found nearby. Logging a beer from
+  earlier (the next day, say)? Set the time under *Time, price and notes* and nothing is picked from where you are
+  now: find the place by its name or postcode instead.
 - **Finding a beer you haven’t had.** Tap the barcode button and photograph the barcode on a can or bottle, or
   type a name and tap *Search Open Food Facts*: the beer’s name, brewery, style and ABV are filled in from
   [Open Food Facts](https://world.openfoodfacts.org), the free food and drink database, for you to check before
@@ -254,19 +256,27 @@ Then tap the sync button on Home (the circular arrows), or reopen the app.
 - Nothing is visible without signing in, and only members of the group can sign in.
 - **Photos** are re-encoded on the phone, which strips the location and camera details hidden inside them. They are
   stored privately and shown through links that expire.
-- **Location:** the phone’s GPS position is used to find the pub. A log stores its coordinates so places can be
-  shown on a map, **except logs at Home, which store none**.
+- **Location:** the phone’s GPS position is used to find the pub. A log keeps the phone’s position only when you log
+  a beer where you are: one from the last few hours, at a place near the phone. **Logs at Home or with no place
+  store none**, and neither does a beer from earlier logged from somewhere else (so a beer from last night, logged
+  from your sofa, never saves where your sofa is). A place you type in yourself is saved at your position only for a
+  beer from the last half hour.
 - **Map lookups:** to find nearby pubs, the app sends your position, rounded to about 10 m, to free OpenStreetMap
   services: the public [Overpass API](https://wiki.openstreetmap.org/wiki/Overpass_API) and, when that’s slow or
   down, [Photon](https://photon.komoot.io) (run by komoot). Pick places by hand (or Home) if you’d rather it didn’t.
   These services are free and often busy: if neither answers, the app says why and you pick the place yourself.
   The places they find (not your position) are kept on your phone for 90 days, so the list still has nearby pubs
   the next time the services are down.
-- **Places shared with the group:** when you log a beer at a pub or any other place (never at Home or with no place),
-  the places your phone found around you are shared with the group, so the others’ phones can list them when the map
-  services are down. Only the places are kept: name, type, where they are on the map and the date last seen. Not who
-  found them or when in the day, and not your position. The app doesn’t save the position it sends to look them up.
-  A place not seen for a year is no longer shown, and is deleted the next time anyone shares places.
+- **Finding a place by name or postcode** happens only when you tap to search. A name goes to Photon with your
+  position rounded to about a kilometre, so nearer places come first. A postcode goes on its own to
+  [postcodes.io](https://postcodes.io) (free, open UK postcode data), then the places around it are looked up as
+  above.
+- **Places shared with the group:** when you log a beer at a place where you are (from the last few hours, near the
+  phone; never at Home or with no place), the places your phone found around you are shared with the group, so the
+  others’ phones can list them when the map services are down. Only the places are kept: name, type, where they are
+  on the map and the date last seen. Not who found them or when in the day, and not your position. The app doesn’t
+  save the position it sends to look them up. A place not seen for a year is no longer shown, and is deleted the next
+  time anyone shares places.
 - **Beer lists** are stored with the group’s data and visible only to the group. Pasting a list sends nothing anywhere
   else. The starter lists are part of the app itself.
 - **Open Food Facts:** only when you scan a barcode or tap *Search Open Food Facts*, your phone sends the barcode
@@ -308,7 +318,7 @@ server reads first.
 | `src/lib/store.ts` | App state, and merging uploaded data with logs still waiting to upload |
 | `src/lib/stats.ts` | Every number: rules, finds, pace, leaderboard, breakdowns, fun facts |
 | `src/lib/normalize.ts`, `fuzzy.ts` | Beer identity and near-duplicate search (mirrors the SQL) |
-| `src/lib/venues.ts` | OpenStreetMap lookup and pub ranking |
+| `src/lib/venues.ts`, `placeSearch.ts` | OpenStreetMap lookup, pub ranking, and finding a place by name or postcode |
 | `src/lib/lists.ts` | Reading pasted beer lists (festival programmes, tap lists, spreadsheets) and matching them to the group’s beers |
 | `src/data/starterLists.ts`, `src/lib/starter.ts` | The starter lists that come with the app, and reading them |
 | `src/lib/off.ts`, `barcode.ts` | Open Food Facts search and barcode lookup; reading barcodes from photos |

@@ -4,10 +4,10 @@ import { Banner, Confirm, Topbar, useSignedUrl } from '../components/common';
 import { Icon } from '../components/Icon';
 import {
   candidateChoice,
+  choiceIsHere,
   PlaceRow,
   PlaceSheet,
   sameChoice,
-  sharesPlaces,
   venueRef,
   type LocState,
   type OsmState,
@@ -26,13 +26,16 @@ import { fromLocalInputValue, toLocalInputValue } from '../lib/time';
 import type { Beer, BeerRef, Log, Serve } from '../lib/types';
 import { uuid } from '../lib/uuid';
 import { parsePrice } from '../lib/parse';
+import { searchPlaces } from '../lib/placeSearch';
 import {
+  beerIsRecent,
   fetchOsmPlaces,
   getPosition,
   haversine,
   loadPlaceMemory,
   mergePlaces,
   NoPlacesError,
+  phoneIsAt,
   placesNear,
   rankCandidates,
   rememberPlaces,
@@ -233,12 +236,23 @@ export function LogScreen({ editId }: { editId?: string }) {
     [pos, osm, view.venues, view.logs, me],
   );
 
+  // A beer from more than a few hours ago (logged the next day, say): where the
+  // phone is now says nothing about where it was drunk, so nothing is picked.
+  const recent = beerIsRecent(Date.parse(form.drunkAt));
   useEffect(() => {
-    if (placeTouched || !ranked.selected) return;
+    if (placeTouched) return;
+    if (!recent) {
+      if (auto) {
+        setForm((f) => ({ ...f, place: { kind: 'none' } }));
+        setAuto(false);
+      }
+      return;
+    }
+    if (!ranked.selected) return;
     const choice = candidateChoice(ranked.selected);
     setForm((f) => (sameChoice(f.place, choice) ? f : { ...f, place: choice }));
     setAuto(true);
-  }, [ranked.selected, placeTouched]);
+  }, [ranked.selected, placeTouched, recent, auto]);
 
   const placeDistance = useMemo(() => {
     const c = ranked.candidates.find((x) => sameChoice(candidateChoice(x), form.place));
@@ -304,18 +318,20 @@ export function LogScreen({ editId }: { editId?: string }) {
     setSaving(true);
     setError(null);
     const home = form.place.kind === 'home';
+    // the phone's position is only kept when it says where the beer was drunk
+    const here = choiceIsHere(form.place, pos, form.drunkAt) ? pos : null;
     const fields: LogFields = {
       beer: beerRef(form.beer),
-      venue: venueRef(form.place, pos),
+      venue: venueRef(form.place, here),
       rating: form.rating,
       volume_ml: ml,
       serve: form.serve,
       drunk_at: form.drunkAt,
       price_pence: pricePence,
       note: form.note.trim() || null,
-      lat: home ? null : editing ? editing.lat : pos?.lat ?? null,
-      lng: home ? null : editing ? editing.lng : pos?.lng ?? null,
-      accuracy_m: home ? null : editing ? editing.accuracy_m : pos ? Math.round(pos.accuracy) : null,
+      lat: home ? null : editing ? editing.lat : here?.lat ?? null,
+      lng: home ? null : editing ? editing.lng : here?.lng ?? null,
+      accuracy_m: home ? null : editing ? editing.accuracy_m : here ? Math.round(here.accuracy) : null,
     };
     try {
       if (editId) {
@@ -337,7 +353,7 @@ export function LogScreen({ editId }: { editId?: string }) {
       setLastMeasure(form.measure === 'custom' ? lastMeasure : form.measure);
       setLastServe(form.serve);
       const found = foundRef.current;
-      if (found && found.at !== sharedAt && sharesPlaces(form.place)) {
+      if (found && found.at !== sharedAt && here) {
         sharedAt = found.at;
         void shareMapPlaces(found.places);
       }
@@ -534,6 +550,7 @@ export function LogScreen({ editId }: { editId?: string }) {
             loc={loc}
             osm={osmState}
             nearby={ranked.candidates.filter((c) => Number.isFinite(c.distance) && c.distance < 150).length}
+            earlier={!recent && !placeTouched}
             onOpen={() => setPlaceOpen(true)}
           />
         </section>
@@ -603,6 +620,15 @@ export function LogScreen({ editId }: { editId?: string }) {
           osm={osmState}
           osmWhy={osmWhy}
           remembered={osmState === 'error' && osm.length > 0}
+          earlier={!recent}
+          customNote={
+            phoneIsAt('typed', pos, Date.parse(form.drunkAt))
+              ? 'It’s saved at your current location so it shows up next time you’re there.'
+              : !pos
+                ? 'Your location isn’t known, so it’s saved without one. Search for it by name next time.'
+                : 'This beer isn’t from just now, so it’s saved without a location (you may not be there any more). Search for it by name next time.'
+          }
+          onSearch={(query, signal) => searchPlaces(query, { phone: pos, venues: Object.values(view.venues), logs: view.logs }, signal)}
           onRetry={() => {
             if (pos) void loadOsm(pos);
             else {

@@ -119,12 +119,13 @@ export function parseOverpass(json: OverpassAnswer): OsmPlace[] {
 /**
  * A source that answered, but not usefully. The message is for people.
  * `again`: it was turned away at the door (busy, or the connection dropped),
- * so one more try a moment later is worth it.
+ * so one more try a moment later is worth it. `status`: the HTTP status, if any.
  */
-class SourceFailure extends Error {
+export class SourceFailure extends Error {
   constructor(
     message: string,
     readonly again = false,
+    readonly status?: number,
   ) {
     super(message);
   }
@@ -169,8 +170,13 @@ interface PhotonFeature {
   };
 }
 
-/** Photon results as places, with the same OpenStreetMap ids Overpass gives. */
-export function parsePhoton(json: unknown): OsmPlace[] {
+/**
+ * Photon results as places, with the same OpenStreetMap ids Overpass gives.
+ * `strict`: only other kinds of place means the server ignored the filter, so
+ * the answer can't be trusted to say what's nearby (a search by name just
+ * keeps the places it knows).
+ */
+export function parsePhoton(json: unknown, strict = true): OsmPlace[] {
   const features = (json as { features?: unknown } | null)?.features;
   if (!Array.isArray(features)) throw new SourceFailure('unexpected answer');
   const out: OsmPlace[] = [];
@@ -191,7 +197,7 @@ export function parsePhoton(json: unknown): OsmPlace[] {
     out.push({ osm_type: osmType, osm_id: p.osm_id, name, kind, lat, lng, address });
   }
   // nothing but other kinds of place: the server ignored the filter
-  if (otherKinds > 0 && !out.length) throw new SourceFailure('unexpected answer');
+  if (strict && otherKinds > 0 && !out.length) throw new SourceFailure('unexpected answer');
   return out;
 }
 
@@ -222,7 +228,7 @@ async function getJson(url: string, init: RequestInit & { signal: AbortSignal })
   // 502/503/504: the server turned the query away without running it (Overpass
   // does this when every slot is taken), so a second try soon often gets in.
   // 429 is a rate limit: asking again quickly only gets a phone blocked.
-  if (!res.ok) throw new SourceFailure(res.status === 429 ? 'busy (429)' : `error ${res.status}`, [502, 503, 504].includes(res.status));
+  if (!res.ok) throw new SourceFailure(res.status === 429 ? 'busy (429)' : `error ${res.status}`, [502, 503, 504].includes(res.status), res.status);
   try {
     return await res.json();
   } catch (e) {
@@ -362,6 +368,151 @@ export function fetchOsmPlaces(
     signal?.addEventListener('abort', onAbort);
     startNext();
   });
+}
+
+// ---------------------------------------------------------------- finding a place by name or postcode
+
+// For a place that isn't around the phone (a beer logged the next day, say).
+// Both are asked only on a tap, never as you type.
+
+/** `getJson` with a time limit: running out of time is a failure, not a cancel. */
+async function getJsonWithin(url: string, ms: number, outer?: AbortSignal): Promise<unknown> {
+  const ctrl = new AbortController();
+  const onAbort = () => ctrl.abort();
+  if (outer?.aborted) ctrl.abort();
+  outer?.addEventListener('abort', onAbort);
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  try {
+    return await getJson(url, { signal: ctrl.signal });
+  } catch (e) {
+    if (outer?.aborted || !ctrl.signal.aborted || e instanceof SourceFailure) throw e;
+    throw new SourceFailure('no answer in time');
+  } finally {
+    clearTimeout(timer);
+    outer?.removeEventListener('abort', onAbort);
+  }
+}
+
+/** A full UK postcode however it's typed ("ls63he"), written the usual way ("LS6 3HE"); otherwise null. */
+export function asPostcode(text: string): string | null {
+  const m = text.toUpperCase().replace(/\s+/g, '').match(/^([A-Z]{1,2}[0-9][A-Z0-9]?)([0-9][A-Z]{2})$/);
+  return m ? `${m[1]} ${m[2]}` : null;
+}
+
+export const POSTCODES_IO = 'https://api.postcodes.io/postcodes/';
+
+export interface PostcodeSpot {
+  postcode: string;
+  lat: number;
+  lng: number;
+}
+
+/**
+ * Where a UK postcode is, from postcodes.io (free, no key, open data from the
+ * ONS). Null when it isn't a postcode in use, or has no location.
+ */
+export async function findPostcode(postcode: string, signal?: AbortSignal, base = POSTCODES_IO): Promise<PostcodeSpot | null> {
+  let json: unknown;
+  try {
+    json = await getJsonWithin(base + encodeURIComponent(postcode), 8_000, signal);
+  } catch (e) {
+    if (e instanceof SourceFailure && e.status === 404) return null;
+    throw e;
+  }
+  const r = (json as { result?: { postcode?: unknown; latitude?: unknown; longitude?: unknown } } | null)?.result;
+  if (!r || typeof r.latitude !== 'number' || typeof r.longitude !== 'number') return null;
+  return { postcode: typeof r.postcode === 'string' ? r.postcode : postcode, lat: r.latitude, lng: r.longitude };
+}
+
+export const PHOTON_SEARCH = 'https://photon.komoot.io/api';
+
+/**
+ * Photon's search for the kinds of place the app knows. Places nearer the
+ * phone come first when its position is known; it's sent to 2 decimal places
+ * (about a kilometre), as that's all ranking needs.
+ */
+export function photonSearchUrl(base: string, query: string, near: Position | null): string {
+  const q = new URLSearchParams({ q: query.trim().slice(0, 100), limit: '15' });
+  if (near) {
+    q.set('lat', near.lat.toFixed(2));
+    q.set('lon', near.lng.toFixed(2));
+  }
+  for (const tag of Object.keys(PHOTON_KINDS)) q.append('osm_tag', tag);
+  return `${base}?${q}`;
+}
+
+/** Places on the map called something like `query` ("The Crown", "Crown Headingley"). */
+export async function searchPlacesByName(query: string, near: Position | null, signal?: AbortSignal, base = PHOTON_SEARCH): Promise<OsmPlace[]> {
+  return parsePhoton(await getJsonWithin(photonSearchUrl(base, query, near), 10_000, signal), false);
+}
+
+/**
+ * Places a search found, as rows for the place list, in the order found. One
+ * the group already has shows as the group's place. `from`: where distances
+ * are measured from, if anywhere.
+ */
+export function placeCandidates(places: OsmPlace[], venues: Venue[], from: Position | null): Candidate[] {
+  const byOsm = new Map<string, Venue>();
+  for (const v of venues) if (v.osm_type && v.osm_id != null) byOsm.set(`${v.osm_type}/${v.osm_id}`, v);
+  const out = new Map<string, Candidate>();
+  for (const p of places) {
+    const saved = byOsm.get(`${p.osm_type}/${p.osm_id}`);
+    const key = saved ? `v:${saved.id}` : `o:${p.osm_type}/${p.osm_id}`;
+    if (out.has(key)) continue;
+    out.set(key, {
+      key,
+      name: saved?.name ?? p.name,
+      kind: saved?.kind ?? p.kind,
+      lat: p.lat,
+      lng: p.lng,
+      address: saved?.address ?? p.address,
+      venue: saved,
+      osm: saved ? undefined : p,
+      distance: from ? haversine(from.lat, from.lng, p.lat, p.lng) : Infinity,
+      score: 0,
+      usedCount: 0,
+      isCurrent: false,
+    });
+  }
+  return [...out.values()];
+}
+
+// ---------------------------------------------------------------- is the phone there?
+
+/** A beer from this long ago can still be where the phone is: a pub session runs for hours. */
+export const HERE_MS = 4 * 3_600_000;
+/** A place typed in by hand has no position to check, so only a beer from about now counts. */
+export const HERE_TYPED_MS = 30 * 60_000;
+
+/** How far from the phone a place can be and still be where the phone is. */
+export function phoneReach(pos: Position): number {
+  return Math.max(150, pos.accuracy * 1.5);
+}
+
+/** Whether a beer at `drunkAt` (ms) is recent enough to have been drunk where the phone is now. */
+export function beerIsRecent(drunkAt: number, now = Date.now()): boolean {
+  return drunkAt >= now - HERE_MS && drunkAt <= now + 5 * 60_000;
+}
+
+/**
+ * Whether the phone's position says where a beer was drunk: the beer is from
+ * the last few hours and the place is within reach of the phone. `'typed'` is
+ * a place typed in by hand: it has no position of its own, so only a beer from
+ * about now counts. Only then is the phone's position saved with the log (and
+ * a typed place pinned there), and the places found around the phone shared
+ * with the group. A beer from yesterday, logged at home, must never save the
+ * home's position.
+ */
+export function phoneIsAt(
+  place: { lat: number | null; lng: number | null } | 'typed',
+  pos: Position | null,
+  drunkAt: number,
+  now = Date.now(),
+): boolean {
+  if (!pos || !beerIsRecent(drunkAt, now)) return false;
+  if (place === 'typed') return drunkAt >= now - HERE_TYPED_MS;
+  if (place.lat == null || place.lng == null) return false;
+  return haversine(pos.lat, pos.lng, place.lat, place.lng) <= phoneReach(pos);
 }
 
 // ---------------------------------------------------------------- remembered places

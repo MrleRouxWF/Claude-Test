@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  asPostcode,
+  beerIsRecent,
   distanceText,
   fetchOsmPlaces,
+  findPostcode,
   mergePlaces,
   NoPlacesError,
   osmKind,
@@ -11,11 +14,16 @@ import {
   parsePhoton,
   parsePlaceMemory,
   parseSharedPlaces,
+  PHOTON_SEARCH,
+  phoneIsAt,
+  photonSearchUrl,
   photonSource,
   photonUrl,
+  placeCandidates,
   placesNear,
   rankCandidates,
   rememberPlaces,
+  searchPlacesByName,
   searchRadius,
   type OsmPlace,
   type Position,
@@ -382,5 +390,121 @@ describe('places shared by the group', () => {
     const tap = osm('Tap Room', 200, 'brewery');
     expect(mergePlaces([crown, bar], [{ ...bar, name: 'North Bar (renamed)' }, tap], [crown])).toEqual([crown, bar, tap]);
     expect(mergePlaces([], [])).toEqual([]);
+  });
+});
+
+describe('finding a place that isn’t around the phone', () => {
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const hang = (_url: string, init: RequestInit) =>
+    new Promise<Response>((_, reject) => init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError'))));
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('reads a UK postcode however it’s typed', () => {
+    expect(asPostcode('ls63he')).toBe('LS6 3HE');
+    expect(asPostcode(' LS6  3HE ')).toBe('LS6 3HE');
+    expect(asPostcode('sw1a 1aa')).toBe('SW1A 1AA');
+    expect(asPostcode('M11AE')).toBe('M1 1AE');
+    expect(asPostcode('EC1A1BB')).toBe('EC1A 1BB');
+    for (const not of ['LS6', 'The Crown', 'LS6 3H', '123 456', '', 'LS6 3HE X']) expect(asPostcode(not)).toBeNull();
+  });
+
+  it('looks up where a postcode is, and says when it isn’t one in use', async () => {
+    const urls: string[] = [];
+    vi.stubGlobal('fetch', (url: string) => {
+      urls.push(url);
+      if (url.endsWith('/LS6%203HE')) return Promise.resolve(json({ status: 200, result: { postcode: 'LS6 3HE', latitude: 53.8196, longitude: -1.5768 } }));
+      if (url.endsWith('/ZZ1%201ZZ')) return Promise.resolve(json({ status: 404, error: 'Postcode not found' }, 404));
+      if (url.endsWith('/GY1%201AA')) return Promise.resolve(json({ status: 200, result: { postcode: 'GY1 1AA', latitude: null, longitude: null } }));
+      return Promise.resolve(json({ status: 500 }, 500));
+    });
+    expect(await findPostcode('LS6 3HE')).toEqual({ postcode: 'LS6 3HE', lat: 53.8196, lng: -1.5768 });
+    expect(urls[0]).toBe('https://api.postcodes.io/postcodes/LS6%203HE');
+    expect(await findPostcode('ZZ1 1ZZ')).toBeNull();
+    expect(await findPostcode('GY1 1AA')).toBeNull(); // a postcode with no location
+    await expect(findPostcode('B1 1AA')).rejects.toThrow('error 500');
+  });
+
+  it('gives up on a lookup that takes too long, but a closed screen is a cancel, not a failure', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', hang);
+    const slow = expect(findPostcode('LS6 3HE')).rejects.toThrow('no answer in time');
+    await vi.advanceTimersByTimeAsync(8_000);
+    await slow;
+    const ctrl = new AbortController();
+    const closed = expect(searchPlacesByName('Crown', null, ctrl.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    ctrl.abort();
+    await closed;
+  });
+
+  it('searches the map by name, sending the phone’s position only to about a kilometre', () => {
+    const url = new URL(photonSearchUrl(PHOTON_SEARCH, '  Crown Headingley ', { lat: 53.799712, lng: -1.549234, accuracy: 20 }));
+    expect(url.origin + url.pathname).toBe('https://photon.komoot.io/api');
+    expect([url.searchParams.get('q'), url.searchParams.get('lat'), url.searchParams.get('lon')]).toEqual(['Crown Headingley', '53.80', '-1.55']);
+    expect(url.searchParams.getAll('osm_tag')).toContain('amenity:pub');
+    expect(new URL(photonSearchUrl(PHOTON_SEARCH, 'Crown', null)).searchParams.has('lat')).toBe(false);
+  });
+
+  it('keeps the places a search finds, and nothing else', async () => {
+    const street = { geometry: { coordinates: [-1.55, 53.8] }, properties: { osm_type: 'W', osm_id: 77, osm_key: 'highway', osm_value: 'residential', name: 'Crown Street' } };
+    const pub = {
+      geometry: { coordinates: [-1.5768, 53.8196] },
+      properties: { osm_type: 'N', osm_id: 3001, osm_key: 'amenity', osm_value: 'pub', name: 'The Cricketers', street: 'Cardigan Road', city: 'Leeds' },
+    };
+    vi.stubGlobal('fetch', () => Promise.resolve(json({ features: [street, pub] })));
+    expect(await searchPlacesByName('Cricketers', null)).toEqual([
+      { osm_type: 'node', osm_id: 3001, name: 'The Cricketers', kind: 'pub', lat: 53.8196, lng: -1.5768, address: 'Cardigan Road, Leeds' },
+    ]);
+    // a search that finds only a street found nothing: that's an answer, not a failure
+    vi.stubGlobal('fetch', () => Promise.resolve(json({ features: [street] })));
+    expect(await searchPlacesByName('Crown Street', null)).toEqual([]);
+  });
+
+  it('shows a place the group already has as the group’s, measured from the phone', () => {
+    const known = venue('v-crown', 'The Crown (Briggate)', { osm_type: 'node', osm_id: 1001, lat: 53.79985, lng: -1.54915 });
+    const crown: OsmPlace = { osm_type: 'node', osm_id: 1001, name: 'The Crown', kind: 'pub', lat: 53.79985, lng: -1.54915, address: null };
+    const far = osm('Crown & Anchor', 5000);
+    const rows = placeCandidates([crown, far, crown], [known], at(20));
+    expect(rows.map((r) => [r.key, r.name])).toEqual([
+      ['v:v-crown', 'The Crown (Briggate)'],
+      [`o:node/${far.osm_id}`, 'Crown & Anchor'],
+    ]);
+    expect(rows[1].distance).toBeCloseTo(5000, -1);
+    expect(placeCandidates([far], [], null)[0].distance).toBe(Infinity);
+  });
+});
+
+describe('whether the phone is where the beer was', () => {
+  const now = Date.parse('2027-03-06T21:00:00Z');
+  const ago = (min: number) => now - min * 60_000;
+  const pub = { lat: north(60), lng: HERE.lng };
+
+  it('is, for a beer from the last few hours at a place within reach', () => {
+    expect(phoneIsAt(pub, at(20), now, now)).toBe(true);
+    expect(phoneIsAt(pub, at(20), ago(200), now)).toBe(true); // still in the pub after a long session
+  });
+
+  it('isn’t, for a beer from earlier than that, wherever the phone is', () => {
+    expect(phoneIsAt(pub, at(20), ago(5 * 60), now)).toBe(false);
+    expect(phoneIsAt(pub, at(20), ago(24 * 60), now)).toBe(false);
+    expect(beerIsRecent(ago(10), now)).toBe(true);
+    expect(beerIsRecent(ago(5 * 60), now)).toBe(false);
+    expect(beerIsRecent(Number.NaN, now)).toBe(false);
+  });
+
+  it('isn’t, for a place out of reach of the phone or with no position', () => {
+    expect(phoneIsAt({ lat: north(400), lng: HERE.lng }, at(20), now, now)).toBe(false);
+    expect(phoneIsAt({ lat: north(400), lng: HERE.lng }, at(300), now, now)).toBe(true); // a vague fix reaches further
+    expect(phoneIsAt({ lat: null, lng: null }, at(20), now, now)).toBe(false);
+    expect(phoneIsAt(pub, null, now, now)).toBe(false);
+  });
+
+  it('for a place typed in by hand, only for a beer from about now', () => {
+    expect(phoneIsAt('typed', at(20), ago(10), now)).toBe(true);
+    expect(phoneIsAt('typed', at(20), ago(45), now)).toBe(false);
+    expect(phoneIsAt('typed', null, now, now)).toBe(false);
   });
 });
