@@ -476,7 +476,10 @@ await step('with the main map server down, nearby places come from the backup; w
   const { context, page } = B;
   const openPlaces = async ({ forget = false } = {}) => {
     await page.goto(`${site.url}/#/`);
-    if (forget) await page.evaluate(() => localStorage.removeItem('beer1000-places')); // places this phone found before
+    if (forget) {
+      await page.evaluate(() => localStorage.removeItem('beer1000-places')); // places this phone found before
+      await q('delete from public.map_places'); // and those the group's logs shared
+    }
     await page.reload(); // forgets places found in the last half hour
     await openLog(page);
     await page.getByRole('button', { name: /The Crown/ }).click(); // already a group place, so picked either way
@@ -491,7 +494,7 @@ await step('with the main map server down, nearby places come from the backup; w
   await openPlaces();
   await page.getByRole('button', { name: /North Bar/ }).waitFor(); // only the map knows it
 
-  // everything down, and nothing found here before on this phone
+  // everything down, and nothing found here before, by this phone or the group
   await context.unroute(/photon/);
   await context.route(/photon/, (route) => route.abort('connectionrefused'));
   overpassAsked = 0;
@@ -516,7 +519,7 @@ await step('with the main map server down, nearby places come from the backup; w
   await context.unroute(/overpass/);
   await context.route(/overpass/, (route) => route.fulfill({ status: 502, body: 'Bad Gateway' }));
   await openPlaces();
-  await page.getByText('Showing places this phone found here before, and places your group has used.', { exact: false }).waitFor();
+  await page.getByText('Showing places found here before, and places your group has used.', { exact: false }).waitFor();
   await page.getByRole('button', { name: /North Bar/ }).waitFor();
   if (SHOTS) await page.screenshot({ path: join(root, 'tests', 'e2e', 'shots', 'places-remembered.png') });
 
@@ -828,6 +831,72 @@ await step('a scanned can close to a beer logged from a list asks first, then is
   await eventually(`select name from public.beers where name ilike 'jaipur%'`, [{ name: 'Jaipur' }]);
 });
 
+await step('a beer logged at a pub shares the places around it with the group; one logged at Home shares nothing', async () => {
+  const sent = () => fake.stats.rpc.save_map_places ?? 0;
+  await q('delete from public.map_places');
+  const { page } = A;
+  const logTableBeer = async () => {
+    await page.goto(`${site.url}/#/`);
+    await page.reload(); // forgets places found in the last half hour, so the map is asked
+    await openLog(page);
+    await page.getByLabel('Search beers').fill('kernel table');
+    await page.getByRole('button', { name: /^Table Beer.*You’ve had it/ }).click();
+    await pickRating(page, 7);
+  };
+
+  // at the pub: what the map found around it goes to the group's list
+  const before = sent();
+  await logTableBeer();
+  await page.getByText('Picked from your location').waitFor();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expectToast(page, /logged/i);
+  await eventually(`select name, kind, osm_type from public.map_places order by name`, [
+    { name: 'Bottle Shop', kind: 'shop', osm_type: 'way' },
+    { name: 'North Bar', kind: 'bar', osm_type: 'node' },
+    { name: 'Pizza Place', kind: 'restaurant', osm_type: 'node' },
+    { name: 'The Crown', kind: 'pub', osm_type: 'node' },
+  ]);
+  assert.equal(sent(), before + 1);
+
+  // another phone that has never looked here, with the map services down, still lists them
+  const other = B;
+  await other.context.unroute(/overpass/);
+  await other.context.route(/overpass/, (route) => route.fulfill({ status: 502, body: 'Bad Gateway' }));
+  await other.context.unroute(/photon/);
+  await other.context.route(/photon/, (route) => route.abort('connectionrefused'));
+  await other.page.goto(`${site.url}/#/`);
+  await other.page.evaluate(() => localStorage.removeItem('beer1000-places'));
+  await other.page.reload();
+  await openLog(other.page);
+  await other.page.getByRole('button', { name: /The Crown/ }).click();
+  await other.page.getByRole('heading', { name: 'Where are you?' }).waitFor();
+  await other.page.getByText('Showing places found here before, and places your group has used.', { exact: false }).waitFor();
+  await other.page.getByRole('button', { name: /North Bar/ }).waitFor();
+  if (SHOTS) await other.page.screenshot({ path: join(root, 'tests', 'e2e', 'shots', 'places-shared.png') });
+  await other.context.unroute(/overpass/);
+  await other.context.route(/overpass/, (route) => route.fulfill(json(OSM)));
+  await other.context.unroute(/photon/);
+  await other.context.route(/photon/, (route) => route.fulfill(json(PHOTON)));
+
+  // at Home, where the map finds the pub next door: nothing is shared
+  await A.context.unroute(/overpass/);
+  await A.context.route(/overpass/, (route) =>
+    route.fulfill(json({ elements: [{ type: 'node', id: 990001, lat: HERE.latitude + 0.0005, lon: HERE.longitude, tags: { amenity: 'pub', name: 'The Neighbour' } }] })),
+  );
+  await logTableBeer();
+  await page.locator('button.picked').click(); // the place row
+  await page.getByRole('heading', { name: 'Where are you?' }).waitFor();
+  await page.getByRole('button', { name: /The Neighbour/ }).waitFor(); // the map was asked
+  await page.getByRole('button', { name: /Your home’s location is never saved/ }).click();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await expectToast(page, /logged/i);
+  await noPending(page);
+  assert.equal(sent(), before + 1, 'nothing sent from Home');
+  assert.deepEqual(await q(`select name from public.map_places where name = 'The Neighbour'`), []);
+  await A.context.unroute(/overpass/);
+  await A.context.route(/overpass/, (route) => route.fulfill(json(OSM)));
+});
+
 if (SHOTS) await screenshots();
 
 await browser.close();
@@ -881,7 +950,10 @@ async function seedMonth() {
   ]) {
     venues.push((await q(`insert into public.venues (name, kind, lat, lng) values ($1, $2, $3, $4) returning id`, [name, kind, lat, lng]))[0].id);
   }
-  const home = (await q(`insert into public.venues (name, kind, created_by) values ('Home', 'home', $1) returning id`, [people[0].id]))[0].id;
+  // one Home each: reuse theirs if a step already logged at Home
+  const home =
+    (await q(`select id from public.venues where kind = 'home' and created_by = $1`, [people[0].id]))[0]?.id ??
+    (await q(`insert into public.venues (name, kind, created_by) values ('Home', 'home', $1) returning id`, [people[0].id]))[0].id;
   // a few real photos, reused
   const paths = [];
   for (let i = 0; i < 6; i++) {

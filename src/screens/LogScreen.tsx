@@ -7,6 +7,7 @@ import {
   PlaceRow,
   PlaceSheet,
   sameChoice,
+  sharesPlaces,
   venueRef,
   type LocState,
   type OsmState,
@@ -20,7 +21,7 @@ import { starterList } from '../lib/starter';
 import { computeStats, currentSeason, INELIGIBLE_TEXT, previewLog, ruleCheck } from '../lib/stats';
 import { getState, liveBeer, toast, useApp, useView, type View } from '../lib/store';
 import { MEASURES } from '../lib/styles';
-import { deleteLog, discardPending, enqueue, errorText, saveLogEdit, type LogFields } from '../lib/sync';
+import { deleteLog, discardPending, enqueue, errorText, saveLogEdit, shareMapPlaces, sharedPlacesNear, type LogFields } from '../lib/sync';
 import { fromLocalInputValue, toLocalInputValue } from '../lib/time';
 import type { Beer, BeerRef, Log, Serve } from '../lib/types';
 import { uuid } from '../lib/uuid';
@@ -30,6 +31,7 @@ import {
   getPosition,
   haversine,
   loadPlaceMemory,
+  mergePlaces,
   NoPlacesError,
   placesNear,
   rankCandidates,
@@ -50,11 +52,14 @@ const SERVES: Array<{ key: Serve; label: string }> = [
 ];
 
 // Nearby places are cached so a second beer in the same pub doesn't ask the map again.
-let osmCache: { pos: Position; at: number; places: OsmPlace[] } | null = null;
-function cachedOsm(pos: Position): OsmPlace[] | null {
+type Lookup = { pos: Position; at: number; places: OsmPlace[] };
+let osmCache: Lookup | null = null;
+function cachedOsm(pos: Position): Lookup | null {
   if (!osmCache || Date.now() - osmCache.at > 30 * 60_000) return null;
-  return haversine(pos.lat, pos.lng, osmCache.pos.lat, osmCache.pos.lng) < 150 ? osmCache.places : null;
+  return haversine(pos.lat, pos.lng, osmCache.pos.lat, osmCache.pos.lng) < 150 ? osmCache : null;
 }
+// the lookup whose places were last shared with the group (a second beer in the same pub doesn't send them again)
+let sharedAt = 0;
 
 /** "4.50", "£4.50", "450p" → pence. No decimal point: under 50 is pounds, otherwise pence. */
 export function beerRef(c: BeerChoice): BeerRef {
@@ -169,6 +174,8 @@ export function LogScreen({ editId }: { editId?: string }) {
   const [auto, setAuto] = useState(false);
   const [placeOpen, setPlaceOpen] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+  // what the map found around the phone on this screen: shared with the group if a beer is logged at a place
+  const foundRef = useRef<Lookup | null>(null);
 
   async function loadOsm(p: Position) {
     abortRef.current?.abort();
@@ -176,7 +183,8 @@ export function LogScreen({ editId }: { editId?: string }) {
     abortRef.current = ctrl;
     const hit = cachedOsm(p);
     if (hit) {
-      setOsm(hit);
+      foundRef.current = hit;
+      setOsm(hit.places);
       setOsmState('ok');
       return;
     }
@@ -184,18 +192,22 @@ export function LogScreen({ editId }: { editId?: string }) {
     try {
       const places = await fetchOsmPlaces(p, ctrl.signal);
       osmCache = { pos: p, at: Date.now(), places };
+      foundRef.current = osmCache;
       savePlaceMemory(rememberPlaces(loadPlaceMemory(), places, Date.now()));
       if (!ctrl.signal.aborted) {
         setOsm(places);
         setOsmState('ok');
       }
     } catch (e) {
-      if (!ctrl.signal.aborted) {
-        // every map service failed: fall back to places this phone found here before
-        setOsm(placesNear(loadPlaceMemory(), p, Date.now()));
-        setOsmWhy(e instanceof NoPlacesError ? e.reasons.join(' · ') : null);
-        setOsmState('error');
-      }
+      if (ctrl.signal.aborted) return;
+      // every map service failed: fall back to places this phone found here before…
+      const mine = placesNear(loadPlaceMemory(), p, Date.now());
+      setOsm(mine);
+      setOsmWhy(e instanceof NoPlacesError ? e.reasons.join(' · ') : null);
+      setOsmState('error');
+      // …and those the group's lookups found here (that needs our own server, not the map services)
+      const shared = await sharedPlacesNear(p, ctrl.signal);
+      if (!ctrl.signal.aborted && shared.length) setOsm(mergePlaces(mine, shared));
     }
   }
 
@@ -324,6 +336,11 @@ export function LogScreen({ editId }: { editId?: string }) {
       });
       setLastMeasure(form.measure === 'custom' ? lastMeasure : form.measure);
       setLastServe(form.serve);
+      const found = foundRef.current;
+      if (found && found.at !== sharedAt && sharesPlaces(form.place)) {
+        sharedAt = found.at;
+        void shareMapPlaces(found.places);
+      }
       const tail = navigator.onLine ? '' : ' It will upload when you have signal.';
       if (outcome?.kind === 'group') toast(`Beer #${outcome.number} for the group!${tail}`, 'good', 5000);
       else if (outcome?.kind === 'practice') toast(`Practice beer #${outcome.number} logged.${tail}`, 'good', 4000);

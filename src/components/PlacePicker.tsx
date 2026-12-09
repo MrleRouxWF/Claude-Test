@@ -58,6 +58,15 @@ export function sameChoice(a: PlaceChoice, b: PlaceChoice): boolean {
   return true;
 }
 
+/**
+ * Whether logging a beer here shares what the map found around the phone with
+ * the group (migration 0003). Never from Home or with no place: places around
+ * someone's home aren't shared.
+ */
+export function sharesPlaces(p: PlaceChoice): boolean {
+  return p.kind === 'osm' || p.kind === 'custom' || (p.kind === 'venue' && p.venue.kind !== 'home');
+}
+
 /** What log_beer is sent. Details travel with ids so a place made offline still resolves. */
 export function venueRef(p: PlaceChoice, pos: Position | null): VenueRef {
   switch (p.kind) {
@@ -139,7 +148,7 @@ interface SheetProps {
   osm: OsmState;
   /** why the map lookup failed, one reason per service */
   osmWhy?: string | null;
-  /** the lookup failed, and the list has places this phone found near here before */
+  /** the lookup failed, and the list has places found near here before (by this phone or the group) */
   remembered?: boolean;
   onRetry: () => void;
   onPick: (p: PlaceChoice) => void;
@@ -179,7 +188,7 @@ export function PlaceSheet({ value, candidates, venues, loc, osm, osmWhy, rememb
             <div>
               Couldn’t load nearby places: no signal, or the free map services are busy.{' '}
               {remembered
-                ? 'Showing places this phone found here before, and places your group has used.'
+                ? 'Showing places found here before, and places your group has used.'
                 : 'Places your group has used still show.'}
             </div>
             {osmWhy && (

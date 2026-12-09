@@ -19,7 +19,8 @@ It is a web app you add to your home screen (a PWA): no app store, nothing to pa
 - **Logging.** Take a photo (or pick one), find the beer in the group’s list or add it, tap a rating from 1 to 10, and
   save. You can also record the measure, how it was served, the price and a note. The time is recorded
   automatically, and so is the place: the app looks up pubs, bars and breweries near you on OpenStreetMap. It only
-  picks one for you when it is clearly the closest; otherwise it asks.
+  picks one for you when it is clearly the closest; otherwise it asks. When the free map services are down, it lists
+  the places your phone found there before and the places the group’s phones have found nearby.
 - **Finding a beer you haven’t had.** Tap the barcode button and photograph the barcode on a can or bottle, or
   type a name and tap *Search Open Food Facts*: the beer’s name, brewery, style and ABV are filled in from
   [Open Food Facts](https://world.openfoodfacts.org), the free food and drink database, for you to check before
@@ -235,6 +236,13 @@ Then tap the sync button on Home (the circular arrows), or reopen the app.
 - **Security Advisor warnings are expected.** Supabase lists the app’s functions under “SECURITY DEFINER function
   executable”. That’s by design: each one checks you’re a member before doing anything, and `check_invite` has to
   work before you sign in. Don’t follow its advice to revoke them: the app would stop working.
+- **Database updates.** Some features need a database update: a new file in
+  [`supabase/migrations/`](supabase/migrations/). The group’s project has them all (the latest,
+  `0003_map_places.sql` for places shared with the group, applied 9 December 2026). For a new project, run the setup
+  script again (it applies only the files it hasn’t applied before), ask Claude with the Supabase connector to apply
+  the file and record it in `private.schema_migrations`, or paste each new file into the **SQL Editor** in order and
+  then record it, for example `insert into private.schema_migrations (name) values ('0003_map_places.sql');`. Without
+  `0003` the app works as before, except that places aren’t shared with the group.
 - **A new invite code:** `npm run setup:supabase -- --project-ref <ref> --new-invite-code`, or in the SQL Editor:
   `update private.app_config set value = 'new-code-here' where key = 'invite_code';`
 - **Changing a locked rule** (only if everyone agrees): in the SQL Editor, for example
@@ -254,6 +262,11 @@ Then tap the sync button on Home (the circular arrows), or reopen the app.
   These services are free and often busy: if neither answers, the app says why and you pick the place yourself.
   The places they find (not your position) are kept on your phone for 90 days, so the list still has nearby pubs
   the next time the services are down.
+- **Places shared with the group:** when you log a beer at a pub or any other place (never at Home or with no place),
+  the places your phone found around you are shared with the group, so the others’ phones can list them when the map
+  services are down. Only the places are kept: name, type, where they are on the map and the date last seen. Not who
+  found them or when in the day, and not your position. The app doesn’t save the position it sends to look them up.
+  A place not seen for a year is no longer shown, and is deleted the next time anyone shares places.
 - **Beer lists** are stored with the group’s data and visible only to the group. Pasting a list sends nothing anywhere
   else. The starter lists are part of the app itself.
 - **Open Food Facts:** only when you scan a barcode or tap *Search Open Food Facts*, your phone sends the barcode

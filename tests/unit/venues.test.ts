@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   distanceText,
   fetchOsmPlaces,
+  mergePlaces,
   NoPlacesError,
   osmKind,
   overpassQuery,
@@ -9,6 +10,7 @@ import {
   parseOverpass,
   parsePhoton,
   parsePlaceMemory,
+  parseSharedPlaces,
   photonSource,
   photonUrl,
   placesNear,
@@ -355,5 +357,30 @@ describe('places remembered on the phone', () => {
     expect(names).toHaveLength(1500);
     expect(names).not.toContain('Pub 99');
     expect(names).toContain('Pub 1599');
+  });
+});
+
+describe('places shared by the group', () => {
+  it('takes whole places from the group’s list, and nothing else', () => {
+    const crown = osm('The Crown', 40);
+    const answer = [
+      { ...crown, name: ' The Crown ' },
+      { ...osm('Home?', 10), kind: 'home' },
+      { ...osm('No Id', 10), osm_id: '12' },
+      { ...osm('Text Lat', 10), lat: '53.8' },
+      { ...osm('Odd Type', 10), osm_type: 'area' },
+      null,
+    ];
+    expect(parseSharedPlaces(answer)).toEqual([crown]);
+    expect(parseSharedPlaces({ message: 'not found' })).toEqual([]);
+    expect(parseSharedPlaces(null)).toEqual([]);
+  });
+
+  it('merges lists, each place once, the first list’s copy winning', () => {
+    const crown = osm('The Crown', 40);
+    const bar = osm('North Bar', 110, 'bar');
+    const tap = osm('Tap Room', 200, 'brewery');
+    expect(mergePlaces([crown, bar], [{ ...bar, name: 'North Bar (renamed)' }, tap], [crown])).toEqual([crown, bar, tap]);
+    expect(mergePlaces([], [])).toEqual([]);
   });
 });

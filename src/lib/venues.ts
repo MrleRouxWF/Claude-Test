@@ -399,6 +399,26 @@ export function placesNear(memory: PlaceMemory, pos: Position, now: number): Osm
   return out;
 }
 
+const OSM_TYPES: readonly unknown[] = ['node', 'way', 'relation'];
+const PLACE_KINDS: readonly unknown[] = ['pub', 'bar', 'brewery', 'restaurant', 'club', 'shop', 'hotel', 'other'];
+
+/** A whole place, as kept on the phone or sent by the group's list. */
+function isPlace(p: unknown): p is OsmPlace {
+  const q = p as Partial<OsmPlace> | null;
+  return (
+    !!q &&
+    typeof q === 'object' &&
+    OSM_TYPES.includes(q.osm_type) &&
+    typeof q.osm_id === 'number' &&
+    typeof q.name === 'string' &&
+    q.name.trim() !== '' &&
+    PLACE_KINDS.includes(q.kind) &&
+    Number.isFinite(q.lat) &&
+    Number.isFinite(q.lng) &&
+    (q.address == null || typeof q.address === 'string')
+  );
+}
+
 /** What was stored, minus anything that isn't a whole place (so a bad entry can't break the place sheet). */
 export function parsePlaceMemory(raw: string | null): PlaceMemory {
   let v: unknown;
@@ -408,21 +428,37 @@ export function parsePlaceMemory(raw: string | null): PlaceMemory {
     return {};
   }
   if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
-  const whole = (p: unknown): p is OsmPlace & { seen: number } => {
-    const q = p as Partial<OsmPlace & { seen: number }> | null;
-    return (
-      !!q &&
-      typeof q === 'object' &&
-      ['node', 'way', 'relation'].includes(q.osm_type as string) &&
-      typeof q.osm_id === 'number' &&
-      typeof q.name === 'string' &&
-      typeof q.kind === 'string' &&
-      Number.isFinite(q.lat) &&
-      Number.isFinite(q.lng) &&
-      Number.isFinite(q.seen)
-    );
-  };
+  const whole = (p: unknown): p is OsmPlace & { seen: number } => isPlace(p) && Number.isFinite((p as { seen?: unknown }).seen);
   return Object.fromEntries(Object.entries(v).filter(([, p]) => whole(p))) as PlaceMemory;
+}
+
+/** The group's shared places (map_places_near), minus anything that isn't a whole place. */
+export function parseSharedPlaces(data: unknown): OsmPlace[] {
+  if (!Array.isArray(data)) return [];
+  return data.filter(isPlace).map((p) => ({
+    osm_type: p.osm_type,
+    osm_id: p.osm_id,
+    name: p.name.trim(),
+    kind: p.kind,
+    lat: p.lat,
+    lng: p.lng,
+    address: p.address ?? null,
+  }));
+}
+
+/** Places from several lists, each place once (the first list's copy wins). */
+export function mergePlaces(...lists: OsmPlace[][]): OsmPlace[] {
+  const seen = new Set<string>();
+  const out: OsmPlace[] = [];
+  for (const list of lists) {
+    for (const p of list) {
+      const k = placeKey(p);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(p);
+    }
+  }
+  return out;
 }
 
 export function loadPlaceMemory(): PlaceMemory {

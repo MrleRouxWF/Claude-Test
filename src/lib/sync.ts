@@ -7,6 +7,7 @@ import * as idb from './db';
 import { getState, setState, subscribe, toast } from './store';
 import type { Beer, BeerList, DataState, ListsAnswer, LogBundle, LogPayload, OutboxItem, Profile, Settings, Snapshot, Venue } from './types';
 import { emptyData } from './types';
+import { parseSharedPlaces, searchRadius, type OsmPlace, type Position } from './venues';
 
 class TransientError extends Error {}
 
@@ -293,6 +294,39 @@ export async function deleteList(id: string): Promise<void> {
     delete lists[id];
     return { data: { ...s.data, lists } };
   });
+}
+
+// ------------------------------------------------------------ map places
+
+// Places the free map services found, shared by the group (migration 0003) so
+// a phone can still list nearby pubs when those services are down. Both calls
+// are best effort: with no signal, or a database without 0003, nothing is
+// shared and nothing comes back, and the place sheet works as before.
+
+/** Shares what this phone's map lookup found. Only called when a beer is logged at a place (see sharesPlaces). */
+export async function shareMapPlaces(places: OsmPlace[]): Promise<void> {
+  if (!places.length) return;
+  try {
+    await sb().rpc('save_map_places', { p_places: places.slice(0, 100) });
+  } catch {
+    /* offline: the places are kept on this phone anyway */
+  }
+}
+
+/** Places the group's lookups found around `pos` (searched for, not saved). */
+export async function sharedPlacesNear(pos: Position, signal?: AbortSignal): Promise<OsmPlace[]> {
+  try {
+    let query = sb().rpc('map_places_near', {
+      p_lat: Number(pos.lat.toFixed(4)),
+      p_lng: Number(pos.lng.toFixed(4)),
+      p_radius: Math.round(searchRadius(pos)),
+    });
+    if (signal) query = query.abortSignal(signal);
+    const res = (await query) as unknown as RpcResult<unknown>;
+    return res.error ? [] : parseSharedPlaces(res.data);
+  } catch {
+    return [];
+  }
 }
 
 export async function enqueue(item: OutboxItem) {

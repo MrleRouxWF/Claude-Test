@@ -10,9 +10,10 @@ then). The README is the user-facing guide; this file is for working on the code
   `public/app-config.json`. It was set up through the Supabase connector (MCP): it runs SQL but can’t change auth
   settings, so “Confirm email” was switched off by hand in the dashboard. This repo’s cloud environment couldn’t
   reach `*.supabase.co` or `api.supabase.com` (network policy).
-- **Migrations `0001_init.sql` and `0002_beer_lists.sql` are both live** (0002 since 8 December 2026, through the
-  connector, checked function by function against a local load). On a project without 0002 the app gets a 404 from
-  `get_lists` and shows “Lists aren’t switched on yet” (`listsOff`).
+- **Migrations `0001_init.sql`, `0002_beer_lists.sql` and `0003_map_places.sql` are live** (0002 since 8 December
+  2026, 0003 since 9 December 2026, both through the connector, checked function by function against a local load).
+  On a project without 0002 the app gets a 404 from `get_lists` and shows “Lists aren’t switched on yet” (`listsOff`);
+  without 0003, sharing and reading the group’s map places fail silently and everything else works.
 - Use the publishable key (`sb_publishable_…`), never the legacy `anon` JWT: Supabase retires legacy keys at the end
   of 2026.
 - Security Advisor’s “SECURITY DEFINER function executable” warnings are by design (each public function calls
@@ -42,8 +43,9 @@ Run all four checks before pushing. Look at the `--shots` screenshots after visu
 - **Beer identity** = `brewery_key|norm_text(name)`. `src/lib/normalize.ts` mirrors `private.norm_text`,
   `private.brewery_key` and `private.beer_key` in the migration exactly; change both together (tests/db compares them).
 - **Writes only through SECURITY DEFINER functions** (`log_beer`, `update_log`, `delete_log`, `update_beer`,
-  `merge_beers`, `update_venue`, `update_profile`, `update_settings`, `save_beer_list`, `delete_beer_list`). API roles get `select` only, and RLS limits
-  reads to members. Sign-up is gated by a trigger on `auth.users` (invite code in `private.app_config` + member cap).
+  `merge_beers`, `update_venue`, `update_profile`, `update_settings`, `save_beer_list`, `delete_beer_list`,
+  `save_map_places`). API roles get `select` only, and RLS limits reads to members. Sign-up is gated by a trigger on
+  `auth.users` (invite code in `private.app_config` + member cap).
 - **Log ids come from the phone** so retries can’t duplicate. Beer/venue details always travel with ids so things
   created offline still resolve (`resolve_beer`, `resolve_venue`).
 - **Offline outbox** (`src/lib/sync.ts`): items carry `rev` (bumped per edit) and `created` (already on the server →
@@ -74,17 +76,24 @@ Run all four checks before pushing. Look at the `--shots` screenshots after visu
   a phone. Places found are kept on the phone for 90 days (`rememberPlaces`: places only, never the phone’s
   position, because a home’s location is never saved) and listed when every service fails. The e2e run mocks
   `/overpass/` and `/photon/`: this container can’t reach them.
+- **The group’s map places** (`0003`, `public.map_places`): OpenStreetMap places only (type/id, name, kind, lat/lng,
+  address, `seen_on` date). No user id, no time of day, never a phone’s position. A phone shares the places from its
+  last lookup only after saving a *new* log at a place (`sharesPlaces`: OSM, typed-in or a non-home venue), once per
+  lookup, never for Home or No place, so they never reveal more than the log itself (Home logs store no coordinates).
+  They are read (`map_places_near`) only when every map service fails, after the phone’s own memory, and merged with
+  it. Both calls are best effort: no error is ever shown. `save_map_places` takes up to 100, skips bad items one by
+  one, and drops places not seen for a year.
 - **Open Food Facts is asked only on a tap** (`src/lib/off.ts`): its limits are about 10 searches and 15 product
   reads a minute per IP, and its docs say search isn’t for search-as-you-type. `searchOff` keeps a per-phone log and
   stops at 9 a minute. What it returns only prefills the new-beer form (`kind: 'new'`, same `log_beer` path, no schema
   change); a result whose key matches a group beer picks that beer instead. Barcode photos are decoded on the phone:
   the built-in `BarcodeDetector` where it exists (Android Chrome), else ZXing’s wasm, loaded from this site on the
   first scan (never from its default CDN) and cached by the service worker. The e2e run mocks `openfoodfacts.org`.
-- **Migrations:** `0001_init.sql` and `0002_beer_lists.sql` are live; never edit them. Add `0003_….sql` etc., test
-  locally, apply it (setup script or connector) and record the file name in `private.schema_migrations`. Check what
-  landed by comparing `md5(prosrc)` per function with a local load of the file: tool calls can decode `\uXXXX` in SQL
-  text into the characters themselves. `private.norm_text`’s regex holds literal (invisible) U+0300–U+036F; never
-  retype it.
+- **Migrations:** `0001_init.sql`, `0002_beer_lists.sql` and `0003_map_places.sql` are live; never edit them. Add
+  `0004_….sql` etc., test locally, apply it (setup script or connector) and record the file name in
+  `private.schema_migrations`. Check what landed by comparing `md5(prosrc)` per function with a local load of the
+  file: tool calls can decode `\uXXXX` in SQL text into the characters themselves. `private.norm_text`’s regex
+  holds literal (invisible) U+0300–U+036F; never retype it.
 
 ## Conventions
 
