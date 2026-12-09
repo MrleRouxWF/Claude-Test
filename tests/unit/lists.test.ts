@@ -158,6 +158,9 @@ describe('styles in lists', () => {
     expect(styleWords('Blond ale')).toBe('Blonde');
     expect(styleWords('Golden')).toBe('Golden Ale');
     expect(styleWords('Belgian Blond')).toBe('Belgian Blonde');
+    expect(styleWords('Rye IPA')).toBe('Rye IPA');
+    expect(styleWords('Rye India Pale Ale')).toBe('Rye IPA');
+    expect(styleWords('Rye')).toBeNull();
     expect(styleWords('Moonshine')).toBeNull();
   });
 
@@ -165,6 +168,7 @@ describe('styles in lists', () => {
     expect(styleFromName('Jaipur IPA')).toBe('IPA');
     expect(styleFromName('Espresso Stout')).toBe('Stout');
     expect(styleFromName('Session IPA')).toBe('Session IPA');
+    expect(styleFromName('Red Kite Rye IPA')).toBe('Rye IPA');
     expect(styleFromName('Pale Rider')).toBeNull();
     expect(styleFromName('Ruby Red')).toBeNull();
   });

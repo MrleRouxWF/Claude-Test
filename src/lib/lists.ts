@@ -61,6 +61,7 @@ const STYLE_WORDS: Record<string, string> = {
   'india pale ale': 'IPA', 'american ipa': 'IPA', 'english ipa': 'IPA', 'black ipa': 'IPA', 'red ipa': 'IPA',
   dipa: 'Double IPA', tipa: 'Double IPA', 'imperial ipa': 'Double IPA', 'triple ipa': 'Double IPA', 'ddh ipa': 'IPA',
   neipa: 'Hazy IPA', 'ne ipa': 'Hazy IPA', 'new england ipa': 'Hazy IPA', 'wc ipa': 'West Coast IPA',
+  'rye india pale ale': 'Rye IPA', ryepa: 'Rye IPA',
   pale: 'Pale Ale', apa: 'Pale Ale', xpa: 'Pale Ale', 'american pale ale': 'Pale Ale', 'american pale': 'Pale Ale',
   'hazy pale': 'Pale Ale', 'hazy pale ale': 'Pale Ale', 'session pale': 'Pale Ale', 'extra pale ale': 'Pale Ale',
   'english pale ale': 'Pale Ale', 'table beer': 'Pale Ale',

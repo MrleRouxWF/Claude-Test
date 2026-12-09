@@ -80,6 +80,8 @@ describe('reading ABV and style', () => {
     ['Hazy Jane New England IPA', 'Hazy IPA'],
     ['Elvis Juice Double IPA', 'Double IPA'],
     ['Neck Oil Session IPA', 'Session IPA'],
+    ['Hop Fields Rye IPA', 'Rye IPA'],
+    ['Red’s RyePA', 'Rye IPA'],
     ['Russian Imperial Stout', 'Imperial Stout'],
     ['Milk Stout Nitro', 'Milk Stout'],
     ['Pilsner Urquell', 'Pilsner'],

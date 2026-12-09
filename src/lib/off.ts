@@ -141,6 +141,7 @@ const STYLE_RULES: Array<[RegExp, string]> = [
   [/\bneipa\b|\bnew england (ipa|india pale ales?)\b|\bhazy (ipa|india pale ales?)\b/, 'Hazy IPA'],
   [/\bsession (ipa|india pale ales?)\b/, 'Session IPA'],
   [/\bwest coast (ipa|india pale ales?)\b/, 'West Coast IPA'],
+  [/\brye (ipa|ipas|india pale ales?)\b|\bryepa\b/, 'Rye IPA'],
   [/\b(ipa|ipas|india pale ales?)\b/, 'IPA'],
   [/\b(pale ales?|apa|xpa)\b/, 'Pale Ale'],
   [/\bbest bitter\b/, 'Best Bitter'],
