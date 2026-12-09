@@ -10,7 +10,8 @@ import { Icon } from './Icon';
 export type PlaceChoice =
   | { kind: 'none' }
   | { kind: 'home' }
-  | { kind: 'venue'; venue: Venue }
+  // link: the map's copy of a place typed in by hand, linked to it on save (0004)
+  | { kind: 'venue'; venue: Venue; link?: OsmPlace }
   | { kind: 'osm'; place: OsmPlace }
   | { kind: 'custom'; id: string; name: string; venueKind: VenueKind };
 
@@ -47,16 +48,37 @@ export function placeName(p: PlaceChoice): string {
 }
 
 export function candidateChoice(c: Candidate): PlaceChoice {
-  if (c.venue) return c.venue.kind === 'home' ? { kind: 'home' } : { kind: 'venue', venue: c.venue };
+  if (c.venue) {
+    if (c.venue.kind === 'home') return { kind: 'home' };
+    return c.link ? { kind: 'venue', venue: c.venue, link: c.link } : { kind: 'venue', venue: c.venue };
+  }
   return { kind: 'osm', place: c.osm! };
 }
 
+/** The same place (a group place's link to the map doesn't count: see sameLink). */
 export function sameChoice(a: PlaceChoice, b: PlaceChoice): boolean {
   if (a.kind !== b.kind) return false;
   if (a.kind === 'venue' && b.kind === 'venue') return a.venue.id === b.venue.id;
   if (a.kind === 'osm' && b.kind === 'osm') return a.place.osm_type === b.place.osm_type && a.place.osm_id === b.place.osm_id;
   if (a.kind === 'custom' && b.kind === 'custom') return a.id === b.id;
   return true;
+}
+
+/**
+ * A group place typed in by hand, with the map's copy of it if `candidates`
+ * holds one, however it was picked: saving it then links the two (0004).
+ */
+export function withLink(p: PlaceChoice, candidates: Candidate[]): PlaceChoice {
+  if (p.kind !== 'venue' || p.link || p.venue.osm_id != null) return p;
+  const c = candidates.find((x) => x.venue?.id === p.venue.id && x.link);
+  return c?.link ? { ...p, link: c.link } : p;
+}
+
+/** The same place, and the same map copy to link it to. */
+export function sameLink(a: PlaceChoice, b: PlaceChoice): boolean {
+  if (!sameChoice(a, b)) return false;
+  if (a.kind !== 'venue' || b.kind !== 'venue') return true;
+  return a.link?.osm_type === b.link?.osm_type && a.link?.osm_id === b.link?.osm_id;
 }
 
 /**
@@ -74,7 +96,8 @@ export function choiceIsHere(p: PlaceChoice, pos: Position | null, drunkAt: stri
     case 'custom':
       return phoneIsAt('typed', pos, at, now);
     case 'venue':
-      return p.venue.kind !== 'home' && phoneIsAt(p.venue, pos, at, now);
+      // a place typed in by hand may have no pin (or a rough one): its map copy says where it is
+      return p.venue.kind !== 'home' && phoneIsAt(p.link ?? p.venue, pos, at, now);
     case 'osm':
       return phoneIsAt(p.place, pos, at, now);
   }
@@ -93,6 +116,19 @@ export function venueRef(p: PlaceChoice, pos: Position | null): VenueRef {
     case 'venue': {
       const v = p.venue;
       if (v.kind === 'home') return { home: true };
+      // a place typed in by hand, picked as its map copy: the server links the two (0004)
+      if (p.link && v.osm_id == null) {
+        return {
+          ...(UUID_RE.test(v.id) ? { id: v.id } : {}),
+          osm_type: p.link.osm_type,
+          osm_id: p.link.osm_id,
+          name: v.name,
+          kind: v.kind === 'other' ? p.link.kind : v.kind,
+          lat: p.link.lat,
+          lng: p.link.lng,
+          address: v.address ?? p.link.address,
+        };
+      }
       return {
         ...(UUID_RE.test(v.id) ? { id: v.id } : {}),
         ...(v.osm_type && v.osm_id != null ? { osm_type: v.osm_type, osm_id: v.osm_id } : {}),

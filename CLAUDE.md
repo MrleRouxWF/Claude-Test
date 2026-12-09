@@ -10,10 +10,11 @@ then). The README is the user-facing guide; this file is for working on the code
   `public/app-config.json`. It was set up through the Supabase connector (MCP): it runs SQL but can’t change auth
   settings, so “Confirm email” was switched off by hand in the dashboard. This repo’s cloud environment couldn’t
   reach `*.supabase.co` or `api.supabase.com` (network policy).
-- **Migrations `0001_init.sql`, `0002_beer_lists.sql` and `0003_map_places.sql` are live** (0002 since 8 December
-  2026, 0003 since 9 December 2026, both through the connector, checked function by function against a local load).
-  On a project without 0002 the app gets a 404 from `get_lists` and shows “Lists aren’t switched on yet” (`listsOff`);
-  without 0003, sharing and reading the group’s map places fail silently and everything else works.
+- **Migrations `0001_init.sql` to `0004_link_typed_places.sql` are live** (0002 since 8 December 2026, 0003 and 0004
+  since 9 December 2026, all through the connector, checked function by function against a local load). On a project
+  without 0002 the app gets a 404 from `get_lists` and shows “Lists aren’t switched on yet” (`listsOff`); without
+  0003, sharing and reading the group’s map places fail silently and everything else works; without 0004, a typed-in
+  place is still listed once but never linked (0001’s `resolve_venue` ignores the map ref when the id is known).
 - Use the publishable key (`sb_publishable_…`), never the legacy `anon` JWT: Supabase retires legacy keys at the end
   of 2026.
 - Security Advisor’s “SECURITY DEFINER function executable” warnings are by design (each public function calls
@@ -94,15 +95,24 @@ Run all four checks before pushing. Look at the `--shots` screenshots after visu
   it (400 m) with the same fallbacks; anything else is Photon’s search (`/api`, the same kinds, the phone’s position
   to 2 decimal places for ranking only). Results the group already has show as its venues; venues match on OSM
   type/id, so a place found by search never duplicates one. The e2e run mocks `api.postcodes.io` and Photon’s `/api`.
+- **A place typed in by hand is linked to the map** (`typedPlaceMatches` in `venues.ts`, migration `0004`). A venue
+  with no OSM link is shown in place of the map’s copy of it (`Candidate.link`, used in `rankCandidates` and
+  `placeCandidates`) when the names match (`placeNameKey`: `normText` less a leading/trailing “the”) and the map’s
+  copy is within `SAME_PLACE_M` (150 m) of the venue’s pin, closest pairs first, one to one. A venue with no pin is
+  matched on its name only when no other group venue has that name and the map list holds exactly one place called
+  that. Picking it sends the venue id plus the map ref (`venueRef`; `withLink` adds the link at save however the
+  venue was picked), and `private.resolve_venue` links it: only an unlinked non-home venue, only while no other venue
+  has that OSM id, only within 500 m of its pin; it takes the map’s position, its address if it had none and its kind
+  if it was `other`, keeps its name, and never stops the log saving. There’s no merging of venues already duplicated.
 - **Open Food Facts is asked only on a tap** (`src/lib/off.ts`): its limits are about 10 searches and 15 product
   reads a minute per IP, and its docs say search isn’t for search-as-you-type. `searchOff` keeps a per-phone log and
   stops at 9 a minute. What it returns only prefills the new-beer form (`kind: 'new'`, same `log_beer` path, no schema
   change); a result whose key matches a group beer picks that beer instead. Barcode photos are decoded on the phone:
   the built-in `BarcodeDetector` where it exists (Android Chrome), else ZXing’s wasm, loaded from this site on the
   first scan (never from its default CDN) and cached by the service worker. The e2e run mocks `openfoodfacts.org`.
-- **Migrations:** `0001_init.sql`, `0002_beer_lists.sql` and `0003_map_places.sql` are live; never edit them. Add
-  `0004_….sql` etc., test locally, apply it (setup script or connector) and record the file name in
-  `private.schema_migrations`. Check what landed by comparing `md5(prosrc)` per function with a local load of the
+- **Migrations:** `0001_init.sql` to `0004_link_typed_places.sql` are live; never edit them. Add `0005_….sql` etc.
+  (change a function they define by redefining it in the new file, as 0004 does), test locally, apply it (setup
+  script or connector) and record the file name in `private.schema_migrations`. Check what landed by comparing `md5(prosrc)` per function with a local load of the
   file: tool calls can decode `\uXXXX` in SQL text into the characters themselves. `private.norm_text`’s regex
   holds literal (invisible) U+0300–U+036F; never retype it.
 

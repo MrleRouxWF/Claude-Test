@@ -22,7 +22,9 @@ It is a web app you add to your home screen (a PWA): no app store, nothing to pa
   picks one for you when it is clearly the closest; otherwise it asks. When the free map services are down, it lists
   the places your phone found there before and the places the group’s phones have found nearby. Logging a beer from
   earlier (the next day, say)? Set the time under *Time, price and notes* and nothing is picked from where you are
-  now: find the place by its name or postcode instead.
+  now: find the place by its name or postcode instead. A place someone typed in by hand (because the map was down,
+  say) is listed once, under the group’s name for it, when the map finds it, and the first time it’s picked there it
+  is linked to the map, so the same pub never ends up in the list twice.
 - **Finding a beer you haven’t had.** Tap the barcode button and photograph the barcode on a can or bottle, or
   type a name and tap *Search Open Food Facts*: the beer’s name, brewery, style and ABV are filled in from
   [Open Food Facts](https://world.openfoodfacts.org), the free food and drink database, for you to check before
@@ -240,11 +242,13 @@ Then tap the sync button on Home (the circular arrows), or reopen the app.
   work before you sign in. Don’t follow its advice to revoke them: the app would stop working.
 - **Database updates.** Some features need a database update: a new file in
   [`supabase/migrations/`](supabase/migrations/). The group’s project has them all (the latest,
-  `0003_map_places.sql` for places shared with the group, applied 9 December 2026). For a new project, run the setup
-  script again (it applies only the files it hasn’t applied before), ask Claude with the Supabase connector to apply
-  the file and record it in `private.schema_migrations`, or paste each new file into the **SQL Editor** in order and
-  then record it, for example `insert into private.schema_migrations (name) values ('0003_map_places.sql');`. Without
-  `0003` the app works as before, except that places aren’t shared with the group.
+  `0004_link_typed_places.sql` for linking places typed in by hand to the map, applied 9 December 2026). For a new
+  project, run the setup script again (it applies only the files it hasn’t applied before), ask Claude with the
+  Supabase connector to apply the file and record it in `private.schema_migrations`, or paste each new file into the
+  **SQL Editor** in order and then record it, for example
+  `insert into private.schema_migrations (name) values ('0004_link_typed_places.sql');`. Without `0003` the app works
+  as before, except that places aren’t shared with the group; without `0004`, a place typed in by hand is still
+  listed once but never linked to the map.
 - **A new invite code:** `npm run setup:supabase -- --project-ref <ref> --new-invite-code`, or in the SQL Editor:
   `update private.app_config set value = 'new-code-here' where key = 'invite_code';`
 - **Changing a locked rule** (only if everyone agrees): in the SQL Editor, for example

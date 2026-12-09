@@ -1,6 +1,7 @@
 // Working out which pub you're in. Phone GPS indoors is often 20–100 m out
 // and town centres have several pubs inside that, so this never silently
 // guesses: it ranks candidates and pre-selects the best one for a one-tap fix.
+import { normText } from './normalize';
 import type { Log, Venue, VenueKind } from './types';
 
 export interface Position {
@@ -30,6 +31,8 @@ export interface Candidate {
   score: number;
   venue?: Venue; // already in the group's list
   osm?: OsmPlace; // from OpenStreetMap
+  /** the map's copy of a group place typed in by hand: picking it links the two (migration 0004) */
+  link?: OsmPlace;
   usedCount: number;
   isCurrent: boolean;
 }
@@ -41,6 +44,74 @@ export function haversine(aLat: number, aLng: number, bLat: number, bLng: number
   const dLng = toRad(bLng - aLng);
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(aLat)) * Math.cos(toRad(bLat)) * Math.sin(dLng / 2) ** 2;
   return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+// ---------------------------------------------------------------- places typed in by hand
+
+/** How far the map's copy of a place typed in by hand may be from where it was pinned. */
+export const SAME_PLACE_M = 150;
+
+/** A place's name for matching: case, accents, punctuation, "&"/"and" and "The" don't count. */
+export function placeNameKey(name: string): string {
+  return normText(name).replace(/^the /, '').replace(/ the$/, '');
+}
+
+const osmKey = (p: { osm_type: string; osm_id: number }) => `${p.osm_type}/${p.osm_id}`;
+
+/**
+ * The group's places that were typed in by hand (no map link), matched to the
+ * map's copy of them, by the map place's `type/id`. A match needs the same name
+ * (placeNameKey) and, for a place pinned where a phone was, the map's copy
+ * within SAME_PLACE_M of the pin (closest pairs first, one to one). A place
+ * typed in with no pin has only its name to go on, so it's matched only when
+ * no other group place has that name and the map list holds just one place
+ * called that. Picking a match links the venue to the map (migration 0004), so
+ * the same pub isn't listed, and kept, twice.
+ */
+export function typedPlaceMatches(places: OsmPlace[], venues: Venue[]): Map<string, Venue> {
+  const out = new Map<string, Venue>();
+  const typed = venues.filter((v) => v.kind !== 'home' && v.osm_id == null);
+  if (!typed.length || !places.length) return out;
+
+  const linked = new Set(venues.filter((v) => v.osm_type && v.osm_id != null).map((v) => `${v.osm_type}/${v.osm_id}`));
+  const mapByName = new Map<string, OsmPlace[]>();
+  const seen = new Set<string>();
+  for (const p of places) {
+    const k = osmKey(p);
+    const name = placeNameKey(p.name);
+    if (!name || linked.has(k) || seen.has(k)) continue;
+    seen.add(k);
+    mapByName.set(name, [...(mapByName.get(name) ?? []), p]);
+  }
+  const namesUsed = new Map<string, number>();
+  for (const v of venues) if (v.kind !== 'home') namesUsed.set(placeNameKey(v.name), (namesUsed.get(placeNameKey(v.name)) ?? 0) + 1);
+
+  // pinned: the closest pairs within reach, each venue and map place used once
+  const pairs: Array<{ v: Venue; p: OsmPlace; d: number }> = [];
+  for (const v of typed) {
+    if (v.lat == null || v.lng == null) continue;
+    for (const p of mapByName.get(placeNameKey(v.name)) ?? []) {
+      const d = haversine(v.lat, v.lng, p.lat, p.lng);
+      if (d <= SAME_PLACE_M) pairs.push({ v, p, d });
+    }
+  }
+  pairs.sort((a, b) => a.d - b.d);
+  const done = new Set<string>();
+  for (const { v, p } of pairs) {
+    if (done.has(v.id) || out.has(osmKey(p))) continue;
+    out.set(osmKey(p), v);
+    done.add(v.id);
+  }
+
+  // no pin: the name alone, only when it can't be anywhere else
+  for (const v of typed) {
+    if (v.lat != null && v.lng != null) continue;
+    const name = placeNameKey(v.name);
+    const same = mapByName.get(name) ?? [];
+    if (!name || namesUsed.get(name) !== 1 || same.length !== 1 || out.has(osmKey(same[0]))) continue;
+    out.set(osmKey(same[0]), v);
+  }
+  return out;
 }
 
 // The position sent to the map services is rounded to 4 decimal places
@@ -454,10 +525,12 @@ export async function searchPlacesByName(query: string, near: Position | null, s
 export function placeCandidates(places: OsmPlace[], venues: Venue[], from: Position | null): Candidate[] {
   const byOsm = new Map<string, Venue>();
   for (const v of venues) if (v.osm_type && v.osm_id != null) byOsm.set(`${v.osm_type}/${v.osm_id}`, v);
+  const typed = typedPlaceMatches(places, venues);
   const out = new Map<string, Candidate>();
   for (const p of places) {
-    const saved = byOsm.get(`${p.osm_type}/${p.osm_id}`);
-    const key = saved ? `v:${saved.id}` : `o:${p.osm_type}/${p.osm_id}`;
+    const linked = byOsm.get(osmKey(p));
+    const saved = linked ?? typed.get(osmKey(p));
+    const key = saved ? `v:${saved.id}` : `o:${osmKey(p)}`;
     if (out.has(key)) continue;
     out.set(key, {
       key,
@@ -468,6 +541,7 @@ export function placeCandidates(places: OsmPlace[], venues: Venue[], from: Posit
       address: saved?.address ?? p.address,
       venue: saved,
       osm: saved ? undefined : p,
+      link: saved && !linked ? p : undefined,
       distance: from ? haversine(from.lat, from.lng, p.lat, p.lng) : Infinity,
       score: 0,
       usedCount: 0,
@@ -676,10 +750,12 @@ export function rankCandidates(input: RankInput): { candidates: Candidate[]; sel
     out.set(c.key, { ...c, distance, score: 0 });
   };
 
+  const typed = typedPlaceMatches(osm, venues);
   for (const p of osm) {
-    const saved = byOsm.get(`${p.osm_type}/${p.osm_id}`);
+    const linked = byOsm.get(osmKey(p));
+    const saved = linked ?? typed.get(osmKey(p));
     add({
-      key: saved ? `v:${saved.id}` : `o:${p.osm_type}/${p.osm_id}`,
+      key: saved ? `v:${saved.id}` : `o:${osmKey(p)}`,
       name: saved?.name ?? p.name,
       kind: saved?.kind ?? p.kind,
       lat: p.lat,
@@ -687,6 +763,7 @@ export function rankCandidates(input: RankInput): { candidates: Candidate[]; sel
       address: saved?.address ?? p.address,
       venue: saved,
       osm: saved ? undefined : p,
+      link: saved && !linked ? p : undefined,
       usedCount: saved ? useCount.get(saved.id) ?? 0 : 0,
       isCurrent: !!saved && saved.id === currentVenueId,
     });
