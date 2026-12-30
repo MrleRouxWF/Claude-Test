@@ -4,7 +4,7 @@ import { Avatar, Empty, Topbar } from '../components/common';
 import { Icon } from '../components/Icon';
 import { dayKeyLabel, dec1, int, money, pints } from '../lib/format';
 import { useStats } from '../lib/hooks';
-import { currentSeason, type Season, type Stats } from '../lib/stats';
+import { currentSeason, emptySeason, type Season, type Stats } from '../lib/stats';
 import { DOW_LONG, DOW_SHORT } from '../lib/time';
 import { useApp } from '../lib/store';
 import type { Profile } from '../lib/types';
@@ -21,6 +21,7 @@ export function StatsScreen() {
   const s = useApp((st) => st.data.settings);
   const [season, setSeason] = useState<Season>(() => (s ? currentSeason(s) : 'practice'));
   const { view, stats } = useStats(season);
+  const none = s ? emptySeason(s, season) : null;
 
   return (
     <>
@@ -35,14 +36,14 @@ export function StatsScreen() {
           </button>
         </div>
       )}
-      {!stats || !s ? (
+      {!stats || !none ? (
         <div className="card">
           <Empty icon="chart" title="No data yet" />
         </div>
       ) : stats.enriched.length === 0 ? (
         <div className="card">
-          <Empty icon="chart" title={season === 'challenge' ? 'The challenge hasn’t started yet' : 'No practice logs'}>
-            {season === 'challenge' ? `Counting starts ${dayKeyLabel(s.starts_at.slice(0, 10))}.` : 'Logs from before the start show here.'}
+          <Empty icon="chart" title={none.title}>
+            {none.body}
           </Empty>
         </div>
       ) : (

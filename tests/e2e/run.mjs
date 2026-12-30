@@ -1449,6 +1449,32 @@ await step('the map draws a pub crawl as nights out, and replays the season day 
   await stars(3);
 });
 
+await step('from the start until the first log, Stats and the map say nothing’s been logged yet, not that it hasn’t started', async () => {
+  const [was] = await q(`select starts_at, ends_at from public.settings`);
+  // the start moves to just after the last log: the challenge has begun, and nothing is in it yet
+  await q(`update public.settings set starts_at = (select max(drunk_at) from public.logs) + interval '1 second'`);
+  assert.deepEqual(await q(`select starts_at < now() as begun from public.settings`), [{ begun: true }]);
+  // Home shows the challenge once the phone has the new start; Stats, opened after that, starts on the challenge
+  await A.page.goto(`${site.url}/#/`);
+  await A.page.reload();
+  await A.page.getByText('Different beers between you').waitFor();
+  await A.page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Stats', exact: true }).click();
+  await A.page.getByRole('button', { name: 'The challenge', pressed: true }).waitFor();
+  await A.page.getByText('Nothing logged yet', { exact: true }).waitFor();
+  await A.page.getByText(/^Counting started \d{1,2} [A-Z][a-z]+\.$/).waitFor();
+  assert.equal(await A.page.getByText('The challenge hasn’t started yet').count(), 0);
+  if (SHOTS) await A.page.screenshot({ path: shot('stats-started-empty.png'), style: QUIET });
+  await A.page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Map', exact: true }).click();
+  await A.page.getByRole('heading', { name: 'Map' }).waitFor();
+  await A.page.getByRole('button', { name: 'The challenge', pressed: true }).waitFor();
+  await A.page.getByText('Nothing logged yet', { exact: true }).waitFor();
+  // and back to the practice run
+  await q(`update public.settings set starts_at = $1, ends_at = $2`, [was.starts_at, was.ends_at]);
+  await A.page.goto(`${site.url}/#/`);
+  await A.page.reload();
+  await A.page.getByText(/^Practice run · the count starts/).waitFor();
+});
+
 if (SHOTS) await screenshots();
 
 await browser.close();

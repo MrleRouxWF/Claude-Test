@@ -2,10 +2,10 @@ import { useMemo, useState } from 'react';
 import { DataTable, type SeriesDef } from '../components/charts';
 import { Empty, Topbar } from '../components/common';
 import { MapView } from '../components/MapView';
-import { dayKeyLabel, int, pints, plural } from '../lib/format';
+import { int, pints, plural } from '../lib/format';
 import { useStats } from '../lib/hooks';
 import { mapData, type MapData, type MapPlace } from '../lib/map';
-import { currentSeason, type Season } from '../lib/stats';
+import { currentSeason, emptySeason, type Season } from '../lib/stats';
 import { useApp } from '../lib/store';
 import type { Profile } from '../lib/types';
 
@@ -31,6 +31,7 @@ export function MapScreen() {
   const [who, setWho] = useState<string | null>(null);
   const { view, stats } = useStats(season);
   const data = useMemo(() => (stats ? mapData(stats, view.venues, who) : null), [stats, view.venues, who]);
+  const none = s ? emptySeason(s, season) : null;
 
   // a tab of its own, filling the screen: one finger moves the map, and nothing else scrolls
   return (
@@ -60,14 +61,14 @@ export function MapScreen() {
           ))}
         </div>
       )}
-      {!data || !s ? (
+      {!data || !none ? (
         <div className="card">
           <Empty icon="pin" title="No data yet" />
         </div>
       ) : data.total === 0 ? (
         <div className="card">
-          <Empty icon="pin" title={season === 'challenge' ? 'The challenge hasn’t started yet' : 'No practice logs'}>
-            {season === 'challenge' ? `Counting starts ${dayKeyLabel(s.starts_at.slice(0, 10))}.` : 'Logs from before the start show here.'}
+          <Empty icon="pin" title={none.title}>
+            {none.body}
           </Empty>
         </div>
       ) : !data.places.length ? (

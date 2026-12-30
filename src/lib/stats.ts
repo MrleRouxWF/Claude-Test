@@ -2,7 +2,7 @@
 // data (plus logs still uploading), so the same inputs always give the same
 // leaderboard on every phone.
 import { breweryKey } from './normalize';
-import { pintsText } from './format';
+import { dayKeyLabel, pintsText } from './format';
 import { isAlcoholFree, isCider, PINT_ML, styleFamily, units } from './styles';
 import { addDays, beerDayKey, calendarDayKey, dayOfWeek, daysBetween, localParts, weekStart } from './time';
 import type { Beer, Log, Profile, Settings, Venue } from './types';
@@ -35,6 +35,16 @@ export function inSeason(drunkAt: string, s: Settings, season: Season): boolean 
 
 export function currentSeason(s: Settings, now = Date.now()): Season {
   return now < Date.parse(s.starts_at) ? 'practice' : 'challenge';
+}
+
+/** What Stats and the map say for a season with nothing logged in it. From the start until the first log, the
+ *  challenge has started: it says nothing's been logged yet, never that it hasn't begun. The day is the group's. */
+export function emptySeason(s: Settings, season: Season, now = Date.now()): { title: string; body: string } {
+  if (season === 'practice') return { title: 'No practice logs', body: 'Logs from before the start show here.' };
+  const day = dayKeyLabel(calendarDayKey(new Date(s.starts_at), s.timezone));
+  return now < Date.parse(s.starts_at)
+    ? { title: 'The challenge hasn’t started yet', body: `Counting starts ${day}.` }
+    : { title: 'Nothing logged yet', body: `Counting started ${day}.` };
 }
 
 export interface Enriched {
