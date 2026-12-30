@@ -28,6 +28,20 @@ export interface MapArea {
   lng: number;
 }
 
+/** One person's beer day at two or more places on the map. */
+export interface MapNight {
+  user: string;
+  day: string; // the beer day (04:00–04:00)
+  stops: string[]; // venue ids in the order drunk at; a place twice in a row counts once
+}
+
+/** The pints drunk at one place on one beer day: the replay steps through these. */
+export interface MapStep {
+  day: string;
+  venue: string;
+  pints: number;
+}
+
 export interface MapData {
   places: MapPlace[]; // most pints first
   areas: MapArea[]; // most pints first
@@ -35,6 +49,8 @@ export interface MapData {
   mapped: number; // …at a place on the map
   home: number; // …at Home
   unplaced: number; // …with no place, or at one with no position
+  nights: MapNight[]; // oldest first
+  steps: MapStep[]; // oldest first
 }
 
 /** Places this close (km), chained, are one area: a crawl stays together, a trip away is its own. */
@@ -63,6 +79,7 @@ export function mapData(stats: Stats, venues: Record<string, Venue>, who: string
   let total = 0;
   let home = 0;
   let unplaced = 0;
+  const onMap: Array<{ user: string; day: string; at: number; venue: string; pints: number }> = [];
   for (const e of stats.enriched) {
     if (who && e.log.user_id !== who) continue;
     total += e.pints;
@@ -86,6 +103,7 @@ export function mapData(stats: Stats, venues: Record<string, Venue>, who: string
     if (e.log.drunk_at < row.first) row.first = e.log.drunk_at;
     if (e.log.drunk_at > row.last) row.last = e.log.drunk_at;
     days.get(v.id)!.add(e.dayKey);
+    onMap.push({ user: e.log.user_id, day: e.dayKey, at: Date.parse(e.log.drunk_at), venue: v.id, pints: e.pints });
   }
   for (const e of stats.firstFind.values()) {
     if (who && e.log.user_id !== who) continue;
@@ -99,7 +117,25 @@ export function mapData(stats: Stats, venues: Record<string, Venue>, who: string
   }
   const places = [...rows.values()].sort((a, b) => b.pints - a.pints || b.newBeers - a.newBeers || a.venue.name.localeCompare(b.venue.name));
   const mapped = places.reduce((sum, p) => sum + p.pints, 0);
-  return { places, areas: groupAreas(places), total, mapped, home, unplaced };
+  return { places, areas: groupAreas(places), total, mapped, home, unplaced, ...nightsAndSteps(onMap) };
+}
+
+function nightsAndSteps(onMap: Array<{ user: string; day: string; at: number; venue: string; pints: number }>) {
+  onMap.sort((a, b) => a.at - b.at);
+  const steps = new Map<string, MapStep>();
+  const nights = new Map<string, MapNight>();
+  for (const x of onMap) {
+    const step = steps.get(`${x.day}|${x.venue}`);
+    if (step) step.pints += x.pints;
+    else steps.set(`${x.day}|${x.venue}`, { day: x.day, venue: x.venue, pints: x.pints });
+    const night = nights.get(`${x.user}|${x.day}`);
+    if (!night) nights.set(`${x.user}|${x.day}`, { user: x.user, day: x.day, stops: [x.venue] });
+    else if (night.stops[night.stops.length - 1] !== x.venue) night.stops.push(x.venue);
+  }
+  return {
+    nights: [...nights.values()].filter((n) => n.stops.length > 1).sort((a, b) => a.day.localeCompare(b.day) || a.user.localeCompare(b.user)),
+    steps: [...steps.values()].sort((a, b) => a.day.localeCompare(b.day)),
+  };
 }
 
 /** Single-link groups: a place joins an area when it is within AREA_KM of any place already in it. */
