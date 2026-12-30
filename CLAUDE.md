@@ -134,9 +134,20 @@ tested whatever the date.
   drawn, and the screen says how many pints’ worth it leaves out (Home, no place). Areas are places chained within
   `AREA_KM` (25 km), named by the town most of their pints were in (`townOf`, the end of the OSM address). A *night*
   is one person’s beer day at two or more places on the map, stops in time order (`nights`); `steps` are pints per
-  place per beer day, for the replay. The constellation (`src/components/Constellation.tsx`) is plain SVG with a
-  local flat projection (north up, equal scale both ways, so the scale bar is true): no map server, no download.
-  In an area, a night’s stops elsewhere are dropped, not the night. Labels are greedy and skip rather than overlap.
+  place per beer day, for the replay. The picture (`src/components/StarMap.tsx`, lazy-loaded by `MapView`) is Leaflet
+  for the streets and the moving, with the stars, lines, hexagons and labels drawn by React in an SVG inside the
+  map’s container (`.star-layer`, so drags still reach Leaflet), placed with `latLngToContainerPoint` and redrawn
+  once a frame on `move`/`zoom`; hidden while Leaflet animates a zoom. Anything tappable in it needs its class in the
+  map’s `click` handler (`.hit, .hit-line, .hex`) or Leaflet’s click clears it straight away. The drawing maths is
+  pure, in `src/lib/mapDraw.ts` (tested): below `AREA_ZOOM` (11) each area is one star; heat hexagons are binned in
+  the map’s world pixels so they keep still while it pans; an area’s nights keep only its own stops (a day trip’s
+  evening counts there without the lunch back home); labels are greedy and skip rather than overlap; only what’s near
+  the frame is drawn. OpenStreetMap’s tiles are used under their usage policy: keep the “© OpenStreetMap” credit, and
+  keep `referrerPolicy: 'strict-origin-when-cross-origin'` on the tile layer, because `public/_headers` sends no
+  Referer anywhere and the tile servers refuse requests without one. Don’t cache tiles in the service worker or
+  prefetch them (the policy bans bulk downloading). With no tiles (hidden, or none loaded) the container gets `.sky`.
+  On touch screens (`pointer: coarse`) one-finger dragging is off so the page scrolls; two fingers pan and zoom.
+  The e2e run serves stand-in tiles for `tile.openstreetmap.org` and checks the Referer it gets.
 - **Migrations:** `0001_init.sql` to `0004_link_typed_places.sql` are live; never edit them. Add `0005_….sql` etc.
   (change a function they define by redefining it in the new file, as 0004 does), test locally, apply it (setup
   script or connector) and record the file name in `private.schema_migrations`. Check what landed by comparing `md5(prosrc)` per function with a local load of the
