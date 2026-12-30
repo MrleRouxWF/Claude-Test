@@ -469,6 +469,23 @@ await step('stats render, with a table view for each chart', async () => {
   await A.page.locator('table.data').nth(1).waitFor();
 });
 
+await step('the map lists the places with a position, for everyone or one person', async () => {
+  await A.page.goto(`${site.url}/#/stats`);
+  await A.page.getByRole('link', { name: 'See them on a map' }).click();
+  await A.page.getByRole('heading', { name: 'Map' }).waitFor();
+  await A.page.getByRole('heading', { name: 'Where the pints were' }).waitFor();
+  const card = A.page.locator('.chart-card', { hasText: 'Where the pints were' });
+  await card.getByRole('button', { name: 'Show table' }).click();
+  await card.locator('table.data', { hasText: 'The Crown' }).waitFor();
+  assert.equal(await card.locator('table.data th', { hasText: 'Most pints' }).count(), 1);
+  // one person: their pints only, and no “most pints” column
+  await A.page.getByRole('group', { name: 'Whose pints' }).getByRole('button', { name: 'Sam' }).click();
+  await card.locator('table.data').waitFor();
+  assert.equal(await card.locator('table.data th', { hasText: 'Most pints' }).count(), 0);
+  await A.page.getByRole('group', { name: 'Whose pints' }).getByRole('button', { name: 'Everyone' }).click();
+  await card.getByRole('button', { name: 'Show chart' }).click();
+});
+
 await step('a member can only edit their own logs', async () => {
   const theirs = (await q(`select l.id from public.logs l join public.profiles p on p.id = l.user_id where p.display_name = 'Sam' limit 1`))[0].id;
   await A.page.goto(`${site.url}/#/edit/${theirs}`);
@@ -1217,6 +1234,10 @@ async function screenshots() {
     await A.page.getByRole('heading', { name: 'Different beers vs target' }).waitFor();
     await A.page.waitForTimeout(300);
     await A.page.screenshot({ path: join(out, `stats-${name}.png`), fullPage: true });
+    await A.page.goto(`${site.url}/#/map`);
+    await A.page.getByRole('heading', { name: 'Where the pints were' }).waitFor();
+    await A.page.waitForTimeout(600);
+    await A.page.screenshot({ path: join(out, `map-${name}.png`), fullPage: true });
   }
   await A.page.evaluate(() => localStorage.setItem('beer1000-theme', 'light'));
   await A.page.goto(`${site.url}/#/log`);
@@ -1248,15 +1269,56 @@ async function screenshots() {
 async function seedMonth() {
   const people = await q(`select id, display_name from public.profiles order by colour_slot`);
   const crown = (await q(`select id from public.venues where name = 'The Crown'`))[0].id;
-  const venues = [crown];
-  for (const [name, kind, lat, lng] of [
-    ['North Bar', 'bar', 53.8007, -1.5492],
-    ['Whitelocks', 'pub', 53.7975, -1.5428],
-    ['Northern Monk Refectory', 'brewery', 53.7924, -1.5545],
-    ['The Grove', 'pub', 53.7926, -1.5491],
+  const add = async ([name, kind, lat, lng, address]) =>
+    (await q(`insert into public.venues (name, kind, lat, lng, address) values ($1, $2, $3, $4, $5) returning id`, [name, kind, lat, lng, address]))[0].id;
+  // home is Sheffield: a few locals, plenty of places tried once or twice (the number is how often it's picked)
+  const locals = [];
+  for (const [weight, ...v] of [
+    [9, 'The York', 'pub', 53.3808, -1.4985, 'Fulwood Road, Sheffield'],
+    [6, 'The Fat Cat', 'pub', 53.3891, -1.4728, 'Alma Street, Sheffield'],
+    [6, 'Kelham Island Tavern', 'pub', 53.3893, -1.471, 'Russell Street, Sheffield'],
+    [5, 'Sheffield Tap', 'bar', 53.3781, -1.4625, 'Sheaf Street, Sheffield'],
+    [4, 'The Rutland Arms', 'pub', 53.3767, -1.4666, 'Brown Street, Sheffield'],
+    [4, 'The Fox and Duck', 'pub', 53.381, -1.4992, 'Fulwood Road, Sheffield'],
+    [3, 'Shakespeare’s', 'pub', 53.3866, -1.4714, 'Gibraltar Street, Sheffield'],
+    [2, 'The Grapes', 'pub', 53.3818, -1.4741, 'Trippet Lane, Sheffield'],
+    [2, 'The Red Deer', 'pub', 53.38, -1.478, 'Pitt Street, Sheffield'],
+    [2, 'The Bath Hotel', 'pub', 53.3793, -1.48, 'Victoria Street, Sheffield'],
+    [2, 'The Wellington', 'pub', 53.3871, -1.4767, 'Henry Street, Sheffield'],
+    [2, 'The Gardeners Rest', 'pub', 53.3949, -1.4757, 'Neepsend Lane, Sheffield'],
+    [2, 'The Closed Shop', 'pub', 53.3866, -1.4955, 'Commonside, Sheffield'],
+    [2, 'The Broadfield', 'pub', 53.362, -1.485, 'Abbeydale Road, Sheffield'],
+    [1, 'The Harlequin', 'pub', 53.387, -1.465, 'Nursery Street, Sheffield'],
+    [1, 'The Sheaf View', 'pub', 53.3594, -1.472, 'Gleadless Road, Sheffield'],
+    [1, 'The Princess Royal', 'pub', 53.387, -1.505, 'Slinn Street, Sheffield'],
+    [1, 'The Ranmoor Inn', 'pub', 53.3742, -1.518, 'Fulwood Road, Sheffield'],
+    [1, 'Two Thirds Beer Co', 'bar', 53.3698, -1.4974, 'Sharrow Vale Road, Sheffield'],
+    [1, 'The Old Queen’s Head', 'pub', 53.3794, -1.4636, 'Pond Hill, Sheffield'],
   ]) {
-    venues.push((await q(`insert into public.venues (name, kind, lat, lng) values ($1, $2, $3, $4) returning id`, [name, kind, lat, lng]))[0].id);
+    const id = await add(v);
+    for (let i = 0; i < weight; i++) locals.push(id);
   }
+  // and three trips away: a day in Leeds, a weekend in Brussels, a Saturday in Manchester
+  const leeds = [crown];
+  for (const v of [
+    ['North Bar', 'bar', 53.8007, -1.5492, 'New Briggate, Leeds'],
+    ['Whitelocks', 'pub', 53.7975, -1.5428, 'Turk’s Head Yard, Leeds'],
+    ['Northern Monk Refectory', 'brewery', 53.7924, -1.5545, 'Marshall Street, Leeds'],
+    ['The Grove', 'pub', 53.7926, -1.5491, 'Back Row, Leeds'],
+  ]) {
+    leeds.push(await add(v));
+  }
+  const brussels = [];
+  for (const v of [
+    ['Delirium Café', 'bar', 50.8486, 4.3537, 'Impasse de la Fidélité, Brussels'],
+    ['Moeder Lambic Fontainas', 'bar', 50.8457, 4.3463, 'Place Fontainas, Brussels'],
+    ['À la Mort Subite', 'pub', 50.8481, 4.3567, 'Rue Montagne-aux-Herbes-Potagères, Brussels'],
+    ['Cantillon', 'brewery', 50.8357, 4.336, 'Rue Gheude, Brussels'],
+  ]) {
+    brussels.push(await add(v));
+  }
+  const manchester = [await add(['Port Street Beer House', 'bar', 53.483, -2.2335, 'Port Street, Manchester'])];
+  const trips = { '2026-11-21': leeds, '2026-12-04': brussels, '2026-12-05': brussels, '2026-12-06': brussels, '2026-12-12': manchester };
   // one Home each: reuse theirs if a step already logged at Home
   const home =
     (await q(`select id from public.venues where kind = 'home' and created_by = $1`, [people[0].id]))[0]?.id ??
@@ -1295,24 +1357,27 @@ async function seedMonth() {
   for (let d = 0; start + d * 86_400_000 < now; d++) {
     const day = new Date(start + d * 86_400_000);
     const dow = (day.getUTCDay() + 6) % 7;
-    const sessions = dow >= 4 ? 2 : rnd() < 0.35 ? 1 : 0;
+    const trip = trips[day.toISOString().slice(0, 10)];
+    const sessions = trip ? 3 : dow >= 4 ? 2 + (rnd() < 0.4 ? 1 : 0) : rnd() < 0.35 ? 1 : 0;
     for (let s = 0; s < sessions; s++) {
-      const who = people.filter(() => rnd() < 0.7);
-      const venue = pick(venues);
-      const hour = dow >= 5 ? 13 + Math.floor(rnd() * 9) : 18 + Math.floor(rnd() * 4);
+      const who = trip ? people : people.filter(() => rnd() < 0.7);
+      const venue = pick(trip ?? locals);
+      // one session after another, so a night out moves from pub to pub
+      const hour = (dow >= 5 ? 13 : 18) + s * 3 + Math.floor(rnd() * 2);
       for (const p of who) {
         const n = 1 + Math.floor(rnd() * 3);
         for (let k = 0; k < n; k++) {
           const at = new Date(day.getTime() + (hour + k) * 3_600_000 + Math.floor(rnd() * 50) * 60_000);
           if (at.getTime() > now) continue;
-          const useHome = rnd() < 0.08 && p.id === people[0].id;
+          const useHome = !trip && rnd() < 0.08 && p.id === people[0].id;
+          const noPlace = !useHome && rnd() < 0.03;
           await q(
             `insert into public.logs (id, user_id, beer_id, venue_id, drunk_at, rating, volume_ml, serve, price_pence, photo_path, thumb_path)
              values (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $9)`,
             [
               p.id,
               rnd() < 0.8 ? pick(beers) : beers[Math.floor(rnd() * 8)],
-              useHome ? home : venue,
+              useHome ? home : noPlace ? null : venue,
               at.toISOString(),
               Math.max(1, Math.min(10, Math.round(5 + rnd() * 4 + (rnd() < 0.15 ? -3 : 0)))),
               pick([568, 568, 568, 284, 189, 330, 440]),

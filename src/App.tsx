@@ -10,6 +10,7 @@ import { BeersScreen } from './screens/BeersScreen';
 import { HomeScreen } from './screens/HomeScreen';
 import { ListEditScreen, ListScreen, ListsScreen } from './screens/ListsScreen';
 import { LogScreen } from './screens/LogScreen';
+import { MapScreen } from './screens/MapScreen';
 import { MeScreen } from './screens/MeScreen';
 import { PersonScreen } from './screens/PersonScreen';
 import { PlaceScreen } from './screens/PlaceScreen';
@@ -86,6 +87,9 @@ function Shell() {
     case 'stats':
       screen = <StatsScreen />;
       break;
+    case 'map':
+      screen = <MapScreen />;
+      break;
     case 'me':
       screen = <MeScreen />;
       break;
@@ -93,7 +97,7 @@ function Shell() {
       screen = <HomeScreen />;
   }
 
-  const active = ['beer', 'lists', 'list'].includes(first) ? '/beers' : first === 'place' || first === 'person' ? '/stats' : `/${first ?? ''}`;
+  const active = ['beer', 'lists', 'list'].includes(first) ? '/beers' : first === 'place' || first === 'person' || first === 'map' ? '/stats' : `/${first ?? ''}`;
   return (
     <>
       <main className="app" style={fullScreen ? { paddingBottom: 'calc(var(--safe-b) + 24px)' } : undefined}>
