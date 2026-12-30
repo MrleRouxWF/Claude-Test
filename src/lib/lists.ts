@@ -62,11 +62,12 @@ export const MAX_TEXT = 120;
 export const STYLE_WORDS: Record<string, string> = {
   // pale ales and IPAs
   pale: 'Pale Ale', apa: 'Pale Ale', 'american pale ale': 'Pale Ale', 'american pale': 'Pale Ale', 'session pale': 'Pale Ale',
-  'english pale ale': 'Pale Ale', 'table beer': 'Pale Ale', 'hazy pale': 'Hazy Pale Ale', 'ne pale': 'Hazy Pale Ale',
+  'english pale ale': 'Pale Ale', 'hazy pale': 'Hazy Pale Ale', 'ne pale': 'Hazy Pale Ale', nepa: 'Hazy Pale Ale',
   'new england pale ale': 'Hazy Pale Ale', xpa: 'Extra Pale Ale',
-  'india pale ale': 'IPA', 'american ipa': 'IPA', 'ddh ipa': 'IPA', 'nz ipa': 'IPA', 'new zealand ipa': 'IPA',
+  'india pale ale': 'IPA', 'american ipa': 'IPA', 'ddh ipa': 'IPA', 'nz ipa': 'New Zealand IPA',
   'english india pale ale': 'English IPA', 'wc ipa': 'West Coast IPA',
-  neipa: 'Hazy IPA', 'ne ipa': 'Hazy IPA', 'new england ipa': 'Hazy IPA',
+  neipa: 'Hazy IPA', 'ne ipa': 'Hazy IPA', 'new england ipa': 'Hazy IPA', 'oat ipa': 'Oat Cream IPA',
+  'oat cream neipa': 'Oat Cream IPA', 'fruit ipa': 'Fruited IPA', 'fruited neipa': 'Fruited IPA',
   'black india pale ale': 'Black IPA', 'cascadian dark ale': 'Black IPA', cda: 'Black IPA',
   'rye india pale ale': 'Rye IPA', ryepa: 'Rye IPA', 'wheat ipa': 'White IPA', 'belgian style ipa': 'Belgian IPA',
   'lactose ipa': 'Milkshake IPA',
@@ -77,40 +78,58 @@ export const STYLE_WORDS: Record<string, string> = {
   'ordinary bitter': 'Bitter', best: 'Best Bitter', 'premium bitter': 'Best Bitter', 'extra special bitter': 'ESB',
   'strong bitter': 'ESB', golden: 'Golden Ale', blond: 'Blonde', 'blonde ale': 'Blonde', 'blond ale': 'Blonde',
   'summer ale': 'Golden Ale', 'dark mild': 'Mild', 'light mild': 'Mild', brown: 'Brown Ale', amber: 'Amber Ale',
-  red: 'Red Ale', 'irish red': 'Red Ale', 'ruby ale': 'Red Ale', 'strong ale': 'Old Ale', 'winter ale': 'Old Ale',
+  red: 'Red Ale', 'irish red': 'Red Ale', 'ruby ale': 'Red Ale', 'strong ale': 'Old Ale', 'winter ale': 'Winter Warmer',
   'scottish export': 'Scottish Ale', 'wee heavy': 'Scotch Ale', barleywine: 'Barley Wine',
   // stouts and porters
-  'dry stout': 'Stout', 'irish stout': 'Stout', 'export stout': 'Stout', 'foreign extra stout': 'Stout',
-  'chocolate stout': 'Stout', 'sweet stout': 'Milk Stout', 'espresso stout': 'Coffee Stout', 'imperial coffee stout': 'Coffee Stout',
+  'dry stout': 'Irish Stout', 'irish dry stout': 'Irish Stout', 'export stout': 'Foreign Extra Stout',
+  'choc stout': 'Chocolate Stout', 'cocoa stout': 'Chocolate Stout', 'cacao stout': 'Chocolate Stout',
+  'flavored stout': 'Flavoured Stout', 'vanilla stout': 'Flavoured Stout', 'peanut butter stout': 'Flavoured Stout',
+  'cherry stout': 'Flavoured Stout', 'coconut stout': 'Flavoured Stout', 'fruit stout': 'Flavoured Stout',
+  'fruited stout': 'Flavoured Stout', 'golden stout': 'White Stout', 'blonde stout': 'White Stout', 'pale stout': 'White Stout',
+  'sweet stout': 'Milk Stout', 'espresso stout': 'Coffee Stout', 'imperial coffee stout': 'Coffee Stout',
   'imperial pastry stout': 'Pastry Stout', 'russian imperial stout': 'Imperial Stout', ris: 'Imperial Stout',
   'ba stout': 'Barrel-Aged Stout', 'ba imperial stout': 'Barrel-Aged Stout', 'ba ris': 'Barrel-Aged Stout',
   'barrel aged imperial stout': 'Barrel-Aged Stout', 'bourbon barrel aged stout': 'Barrel-Aged Stout',
   'bourbon barrel stout': 'Barrel-Aged Stout', 'robust porter': 'Porter', 'smoked porter': 'Porter',
+  'flavored porter': 'Flavoured Porter', 'coffee porter': 'Flavoured Porter', 'chocolate porter': 'Flavoured Porter',
+  'vanilla porter': 'Flavoured Porter', 'plum porter': 'Flavoured Porter', 'cherry porter': 'Flavoured Porter',
+  'double porter': 'Imperial Porter',
   // lagers
   'pale lager': 'Lager', 'craft lager': 'Lager', 'premium lager': 'Lager', pils: 'Pilsner', pilsener: 'Pilsner',
-  'czech pilsner': 'Pilsner', 'german pils': 'Pilsner', 'italian pils': 'Pilsner', 'munich helles': 'Helles',
-  zwickel: 'Kellerbier', zwickelbier: 'Kellerbier', koelsch: 'Kölsch', oktoberfest: 'Märzen', oktoberfestbier: 'Festbier',
-  ipl: 'India Pale Lager', 'munich dunkel': 'Dunkel', 'black lager': 'Schwarzbier', maibock: 'Bock', eisbock: 'Bock',
+  'czech pils': 'Czech Pilsner', 'czech lager': 'Czech Pilsner', 'czech pale lager': 'Czech Pilsner',
+  'bohemian pilsner': 'Czech Pilsner', 'bohemian pils': 'Czech Pilsner', 'german pils': 'German Pilsner',
+  'german pilsener': 'German Pilsner', 'italian pils': 'Italian Pilsner', 'italian style pilsner': 'Italian Pilsner',
+  'munich helles': 'Helles', zwickel: 'Kellerbier', zwickelbier: 'Kellerbier', koelsch: 'Kölsch', alt: 'Altbier',
+  sticke: 'Altbier', 'amber lager': 'Vienna Lager', oktoberfest: 'Märzen', oktoberfestbier: 'Festbier',
+  ipl: 'India Pale Lager', 'munich dunkel': 'Dunkel', 'black lager': 'Schwarzbier', maibock: 'Bock', 'helles bock': 'Bock',
+  eisbock: 'Bock',
   // wheat
   wheat: 'Wheat Beer', 'american wheat': 'Wheat Beer', weissbier: 'Hefeweizen', weizen: 'Hefeweizen', hefe: 'Hefeweizen',
   'dunkel weizen': 'Dunkelweizen', 'dunkles weissbier': 'Dunkelweizen', 'weizen bock': 'Weizenbock', wit: 'Witbier',
-  'white ale': 'Witbier', 'belgian wit': 'Witbier',
+  'white ale': 'Witbier', 'belgian wit': 'Witbier', 'belgian white': 'Witbier',
   // sour and wild
-  'sour ale': 'Sour', 'kettle sour': 'Sour', 'fruit sour': 'Fruited Sour', 'smoothie sour': 'Fruited Sour',
-  'pastry sour': 'Fruited Sour', geuze: 'Gueuze', kriek: 'Fruit Lambic', framboise: 'Fruit Lambic', frambozen: 'Fruit Lambic',
+  'sour ale': 'Sour', 'kettle sour': 'Sour', 'fruit sour': 'Fruited Sour', 'pastry sour': 'Smoothie Sour',
+  geuze: 'Gueuze', kriek: 'Fruit Lambic', framboise: 'Fruit Lambic', frambozen: 'Fruit Lambic',
   'flanders red ale': 'Flanders Red', 'flemish red': 'Flanders Red', 'flanders brown': 'Oud Bruin',
+  brett: 'Wild Ale', 'brett beer': 'Wild Ale', 'mixed fermentation': 'Wild Ale', 'american wild ale': 'Wild Ale',
   // Belgian
   'belgian pale': 'Belgian Pale Ale', farmhouse: 'Saison', 'farmhouse ale': 'Saison', quad: 'Quadrupel',
-  'belgian blond': 'Belgian Blonde', 'belgian strong ale': 'Belgian Strong', 'belgian dark strong': 'Belgian Strong',
+  'belgian blond': 'Belgian Blonde', 'belgian strong ale': 'Belgian Strong',
+  'belgian strong golden': 'Belgian Golden Strong', 'belgian strong golden ale': 'Belgian Golden Strong',
+  'belgian golden strong ale': 'Belgian Golden Strong', 'golden strong ale': 'Belgian Golden Strong',
+  'belgian strong dark': 'Belgian Dark Strong', 'belgian strong dark ale': 'Belgian Dark Strong',
+  'belgian dark strong ale': 'Belgian Dark Strong', 'dark strong ale': 'Belgian Dark Strong',
+  'belgian fruit': 'Belgian Fruit Beer',
   // the rest
-  rauchbier: 'Smoked Beer', 'real cider': 'Cider', 'flavoured cider': 'Fruit Cider', 'flavored cider': 'Fruit Cider',
+  'honey ale': 'Honey Beer', rauchbier: 'Smoked Beer', 'real cider': 'Cider', 'flavoured cider': 'Fruit Cider',
+  'flavored cider': 'Fruit Cider',
 };
 const STYLES = new Map<string, string>([
   ...ALL_STYLES.map((s) => [normText(s), s] as [string, string]),
   ...Object.entries(STYLE_WORDS).map(([k, v]) => [normText(k), v] as [string, string]),
 ]);
 // Words that end plenty of beer names without saying the style ("Pale Rider", "Ruby Red")
-const AMBIGUOUS = new Set(['pale', 'golden', 'best', 'red', 'brown', 'amber', 'blonde', 'blond', 'wheat', 'wit', 'quad', 'hefe', 'farmhouse', 'other', 'gold', 'dark', 'session', 'table beer']);
+const AMBIGUOUS = new Set(['pale', 'golden', 'best', 'red', 'brown', 'amber', 'blonde', 'blond', 'wheat', 'wit', 'quad', 'hefe', 'farmhouse', 'other', 'gold', 'dark', 'session']);
 const NAME_ENDINGS = [...STYLES.keys()].filter((k) => !AMBIGUOUS.has(k)).sort((a, b) => b.length - a.length);
 
 /** "Hazy Pale" → "Pale Ale": a part of a line that is only a style. */
@@ -127,7 +146,7 @@ export function styleFromName(name: string): string | null {
 
 // ---------------------------------------------------------------- tidying
 
-const ACRONYMS = new Set(['ipa', 'dipa', 'tipa', 'neipa', 'apa', 'xpa', 'esb', 'ipl', 'cda', 'ddh', 'tdh', 'dh', 'nz', 'uk', 'usa', 'ris', 'ba', 'bbl']);
+const ACRONYMS = new Set(['ipa', 'dipa', 'tipa', 'neipa', 'nepa', 'apa', 'xpa', 'esb', 'ipl', 'cda', 'ddh', 'tdh', 'dh', 'nz', 'uk', 'usa', 'ris', 'ba', 'bbl']);
 
 /** "JAIPUR IPA" → "Jaipur IPA". Mixed-case text is left as it is. */
 export function tidyCase(s: string): string {

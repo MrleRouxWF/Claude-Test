@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { BarList, CalendarHeat, ChartCard, Columns, Heatmap, PaceLine, TipRows, type ColumnDatum, type SeriesDef } from '../components/charts';
 import { Avatar, Empty, Topbar } from '../components/common';
+import { Icon } from '../components/Icon';
 import { dayKeyLabel, dec1, int, money, pints } from '../lib/format';
 import { useStats } from '../lib/hooks';
 import { currentSeason, type Season, type Stats } from '../lib/stats';
@@ -334,6 +335,11 @@ function StatsBody({ stats, profiles, me }: { stats: Stats; profiles: Profile[];
             ),
           }))}
         />
+        {stats.venues.some((v) => v.venue.lat != null) && (
+          <a className="btn small" href="#/map" style={{ marginTop: 12 }}>
+            <Icon name="pin" size={18} /> See them on a map
+          </a>
+        )}
       </ChartCard>
 
       <ChartCard

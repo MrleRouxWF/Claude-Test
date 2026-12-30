@@ -4,8 +4,8 @@
 // merging duplicates, the rules, the member cap, the stats screens, the
 // backup map service, beer lists (paste, browse, log from, share), the starter
 // lists, finding beers on Open Food Facts (barcode and search), places shared
-// with the group, and logging a beer from earlier (places found by postcode or
-// name, no position kept).
+// with the group, logging a beer from earlier (places found by postcode or
+// name, no position kept), and the map screen (stars over stand-in street tiles).
 //
 //   npm run build && node tests/e2e/run.mjs [--shots]
 //
@@ -15,6 +15,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { deflateSync } from 'node:zlib';
 import { prepareZXingModule, writeBarcode } from 'zxing-wasm/writer';
 import { startFakeSupabase } from '../fake-supabase/server.mjs';
 import { serveDist } from './serve.mjs';
@@ -121,6 +122,62 @@ const site = await serveDist({ dir: join(root, 'dist'), port: 4174, config: { su
 const browser = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
 const phone = devices['Pixel 7'];
 
+// Stand-in map tiles (this container can't reach OpenStreetMap's): pale land, a faint
+// grid and a road or two, so the stars have streets of a sort under them.
+const CRC = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+const crc32 = (buf) => {
+  let c = 0xffffffff;
+  for (const b of buf) c = CRC[(c ^ b) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+};
+function png(w, h, rgbAt) {
+  const raw = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) raw.set(rgbAt(x, y), y * (w * 3 + 1) + 1 + x * 3);
+  }
+  const chunk = (type, data) => {
+    const td = Buffer.concat([Buffer.from(type), data]);
+    const out = Buffer.alloc(td.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    td.copy(out, 4);
+    out.writeUInt32BE(crc32(td), td.length + 4);
+    return out;
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 2; // RGB
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+const tiles = new Map();
+function standInTile(z, x, y) {
+  const key = `${z}/${x}/${y}`;
+  if (!tiles.has(key)) {
+    const seed = (x * 73856093) ^ (y * 19349663) ^ (z * 83492791);
+    const roadY = 40 + (Math.abs(seed) % 170);
+    const roadX = 30 + (Math.abs(seed >> 8) % 190);
+    tiles.set(
+      key,
+      png(256, 256, (px, py) =>
+        Math.abs(py - roadY) < 4 || Math.abs(px - roadX) < 3 ? [255, 255, 255] : px % 64 === 0 || py % 64 === 0 ? [228, 224, 216] : [242, 239, 233],
+      ),
+    );
+  }
+  return tiles.get(key);
+}
+const tileReferers = [];
+async function tileRoute(route) {
+  tileReferers.push(route.request().headers().referer ?? '');
+  const [z, x, y] = route.request().url().match(/(\d+)\/(\d+)\/(\d+)\.png/).slice(1).map(Number);
+  await route.fulfill({ status: 200, contentType: 'image/png', body: standInTile(z, x, y) });
+}
+const tilesShown = () => [...document.querySelectorAll('.star-map img.leaflet-tile')].filter((t) => t.complete && t.naturalWidth > 0).length;
+
 async function newPhone() {
   const context = await browser.newContext({
     ...phone,
@@ -134,6 +191,7 @@ async function newPhone() {
   await context.route(/overpass/, (route) => route.fulfill(json(OSM)));
   await context.route(/photon/, (route) => route.fulfill(json(PHOTON)));
   await context.route(/openfoodfacts\.org/, openFoodFacts);
+  await context.route(/tile\.openstreetmap\.org/, tileRoute);
   const page = await context.newPage();
   page.on('pageerror', (e) => console.log('    [page error]', e.message));
   page.on('console', (m) => m.type() === 'error' && !/Failed to load resource|ERR_INTERNET_DISCONNECTED|net::ERR/.test(m.text()) && console.log('    [console]', m.text()));
@@ -303,7 +361,11 @@ await step('a wrong invite code is refused before an account is made', async () 
 await step('log a new beer with a photo; the pub is found from GPS', async () => {
   await openLog(A.page);
   await photo(A.page, 35);
-  await addNewBeer(A.page, { name: 'Table Beer', brewery: 'The Kernel', style: 'Pale Ale', abv: 3.0 });
+  await addNewBeer(A.page, { name: 'Table Beer', brewery: 'The Kernel', abv: 3.0 });
+  // the name gives its style away, and the style list shows other names
+  const styleSelect = A.page.getByLabel('Style');
+  assert.equal(await styleSelect.inputValue(), 'Table Beer');
+  assert.equal((await styleSelect.locator('option[value="Hazy IPA"]').textContent()).trim(), 'Hazy IPA (NEIPA)');
   await A.page.getByRole('button', { name: 'Use this beer' }).click();
   await A.page.getByText('New for the group: practice #1').waitFor();
   await pickRating(A.page, 8);
@@ -312,9 +374,9 @@ await step('log a new beer with a photo; the pub is found from GPS', async () =>
   await A.page.getByRole('button', { name: 'Save', exact: true }).click();
   await expectToast(A.page, /Practice beer #1 logged/);
   await eventually(
-    `select b.name, b.brewery, b.abv::float, v.name venue, v.osm_id, l.rating, l.volume_ml, l.photo_path is not null has_photo, l.lat is not null has_pos
+    `select b.name, b.brewery, b.style, b.abv::float, v.name venue, v.osm_id, l.rating, l.volume_ml, l.photo_path is not null has_photo, l.lat is not null has_pos
      from public.logs l join public.beers b on b.id = l.beer_id left join public.venues v on v.id = l.venue_id`,
-    [{ name: 'Table Beer', brewery: 'The Kernel', abv: 3, venue: 'The Crown', osm_id: '1001', rating: 8, volume_ml: 568, has_photo: true, has_pos: true }],
+    [{ name: 'Table Beer', brewery: 'The Kernel', style: 'Table Beer', abv: 3, venue: 'The Crown', osm_id: '1001', rating: 8, volume_ml: 568, has_photo: true, has_pos: true }],
   );
   assert.equal(fake.stats.uploads, 2, 'photo + thumbnail uploaded');
 });
@@ -467,6 +529,105 @@ await step('stats render, with a table view for each chart', async () => {
   assert.ok(toggles >= 8, `expected table toggles, got ${toggles}`);
   await A.page.getByRole('button', { name: 'Show table' }).nth(1).click();
   await A.page.locator('table.data').nth(1).waitFor();
+});
+
+await step('the map lists the places with a position, for everyone or one person', async () => {
+  await A.page.goto(`${site.url}/#/stats`);
+  await A.page.getByRole('link', { name: 'See them on a map' }).click();
+  await A.page.getByRole('heading', { name: 'Map' }).waitFor();
+  await A.page.getByRole('heading', { name: 'Where the pints were' }).waitFor();
+  const card = A.page.locator('.chart-card', { hasText: 'Where the pints were' });
+  await card.getByRole('button', { name: 'Show table' }).click();
+  await card.locator('table.data', { hasText: 'The Crown' }).waitFor();
+  assert.equal(await card.locator('table.data th', { hasText: 'Most pints' }).count(), 1);
+  // one person: their pints only, and no “most pints” column
+  await A.page.getByRole('group', { name: 'Whose pints' }).getByRole('button', { name: 'Sam' }).click();
+  await card.locator('table.data').waitFor();
+  assert.equal(await card.locator('table.data th', { hasText: 'Most pints' }).count(), 0);
+  await A.page.getByRole('group', { name: 'Whose pints' }).getByRole('button', { name: 'Everyone' }).click();
+  await card.getByRole('button', { name: 'Show chart' }).click();
+});
+
+await step('the map: stars over OpenStreetMap’s streets (credited, told which site asks), with numbers, heat, nights out and areas', async () => {
+  const chart = A.page.locator('.constellation');
+  const map = chart.locator('.star-map.leaflet-container');
+  await chart.locator('.star-layer svg .star').first().waitFor();
+  await A.page.waitForFunction(tilesShown);
+  await map.locator('.leaflet-control-attribution', { hasText: 'OpenStreetMap' }).waitFor();
+  // the site sends no referrer anywhere else, but OpenStreetMap needs one: the site's address, never the page
+  const origin = `${new URL(site.url).origin}/`;
+  assert.ok(tileReferers.length > 0 && tileReferers.every((r) => r === origin), JSON.stringify([...new Set(tileReferers)]));
+  const fills = await chart.locator('svg .star').evaluateAll((els) => els.map((e) => e.getAttribute('fill')));
+  assert.ok(fills.length && fills.every((f) => /^var\(--(series-\d|group)\)$/.test(f)), JSON.stringify(fills));
+  assert.match(await chart.locator('.scale-bar text').textContent(), /^\d+ (m|km)$/);
+  // tap a star: its numbers, and a way to the place
+  await chart.locator('svg .hit').first().dispatchEvent('click');
+  const tip = chart.locator('.tooltip');
+  await tip.waitFor();
+  assert.match(await tip.innerText(), /pints?\n|pints?$/m);
+  const open = A.page.getByRole('link', { name: /^Open .+ ›$/ });
+  await open.waitFor();
+  const name = (await open.textContent()).replace(/^Open | ›$/g, '');
+  await open.click();
+  await A.page.getByRole('heading', { name }).waitFor();
+  await A.page.goBack();
+  await chart.locator('svg .star').first().waitFor();
+  // heat: hexagons with a scale
+  const view = A.page.getByRole('group', { name: 'Show the pints as' });
+  await view.getByRole('button', { name: 'Heat' }).click();
+  await chart.locator('svg .hex').first().waitFor();
+  assert.equal(await chart.locator('svg .star').count(), 0);
+  await A.page.getByText(/The pints, added up in patches about \d/).waitFor();
+  await chart.locator('svg .hex').first().dispatchEvent('click');
+  assert.match(await chart.locator('.tooltip').innerText(), /pints?/);
+  // nights out: the lines between places drunk at the same night, or a word that there are none yet
+  await view.getByRole('button', { name: 'Nights out' }).click();
+  const walks = await chart.locator('svg .walk').count();
+  if (walks) await A.page.getByText(/nights? out at two or more places in .+\. The longest: \d+ places on/).waitFor();
+  else await A.page.getByText('No nights out at two or more places here yet.').waitFor();
+  // zoomed out, each area is one star; tapping one offers to zoom back in
+  await view.getByRole('button', { name: 'Stars' }).click();
+  await chart.locator('svg .star').first().waitFor();
+  const places = await chart.locator('svg .star').count();
+  const zoomedOut = A.page.getByText(/^Zoomed out, each star is a whole area/);
+  for (let i = 0; i < 14 && !(await zoomedOut.isVisible()); i++) {
+    await map.locator('.leaflet-control-zoom-out').click();
+    await A.page.waitForTimeout(350);
+  }
+  await chart.locator('svg .star').first().waitFor();
+  const areas = await chart.locator('svg .star').count();
+  assert.ok(areas >= 1 && areas <= places, `${areas} of ${places}`);
+  await chart.locator('svg .hit').first().dispatchEvent('click');
+  assert.match(await chart.locator('.tooltip').innerText(), /\d+\s*places?/);
+  await A.page.getByRole('button', { name: /^Zoom in to / }).click();
+  await zoomedOut.waitFor({ state: 'detached' });
+  await A.page.waitForFunction((n) => document.querySelectorAll('.star-layer svg .star').length === n, places);
+  // on a phone one finger scrolls the page, so the map never traps it, and it says how to move the map
+  assert.ok(!(await map.evaluate((el) => el.classList.contains('leaflet-touch-drag'))));
+  assert.match(await map.evaluate((el) => getComputedStyle(el).touchAction), /pan-y/);
+  await map.dispatchEvent('touchmove', { touches: [{ identifier: 1, clientX: 120, clientY: 300 }] });
+  await chart.locator('.map-hint.on', { hasText: 'Use two fingers to move the map' }).waitFor();
+  await chart.locator('.map-hint.on').waitFor({ state: 'detached' });
+  // the streets can go: then no tile is asked for, and the stars are on a night sky
+  await A.page.getByRole('button', { name: 'Hide the streets' }).click();
+  await A.page.waitForFunction(() => !document.querySelector('.star-map img.leaflet-tile') && document.querySelector('.star-map').classList.contains('sky'));
+  const asked = tileReferers.length;
+  await map.locator('.leaflet-control-zoom-in').click();
+  await A.page.waitForTimeout(400);
+  assert.equal(tileReferers.length, asked);
+  assert.ok((await chart.locator('svg .star').count()) > 0);
+  await A.page.getByRole('button', { name: 'Show the streets' }).click();
+  await A.page.waitForFunction(tilesShown);
+  assert.ok(!(await map.evaluate((el) => el.classList.contains('sky'))));
+  // with no signal the tiles fail, and it says so; the stars stay, on the sky
+  await A.context.unroute(/tile\.openstreetmap\.org/);
+  await A.context.route(/tile\.openstreetmap\.org/, (route) => route.abort('internetdisconnected'));
+  await A.page.reload();
+  await A.page.getByText('The street map didn’t load (no signal?). The stars are still shown.').waitFor();
+  assert.ok((await chart.locator('svg .star').count()) > 0);
+  assert.ok(await map.evaluate((el) => el.classList.contains('sky')));
+  await A.context.unroute(/tile\.openstreetmap\.org/);
+  await A.context.route(/tile\.openstreetmap\.org/, tileRoute);
 });
 
 await step('a member can only edit their own logs', async () => {
@@ -1190,6 +1351,72 @@ await step('the barcode button uses the same camera; “Camera app”, and a cam
   await page.reload(); // the phone's own camera again
 });
 
+// last, because it adds logs on earlier days that no step above expects
+await step('the map draws a pub crawl as nights out, and replays the season day by day', async () => {
+  const [me] = await q(`select id from public.profiles where display_name = 'Jamie'`);
+  const [beer] = await q(`select id from public.beers order by name limit 1`);
+  // a weekend away, far from every other place, so its area holds only these
+  const pub = async (name, lat, lng, street) =>
+    (await q(`insert into public.venues (name, kind, lat, lng, address) values ($1, 'pub', $2, $3, $4) returning id`, [name, lat, lng, `${street}, Edinburgh`]))[0].id;
+  const bow = await pub('The Bow Bar', 55.9486, -3.1937, 'Victoria Street');
+  const sandy = await pub('Sandy Bell’s', 55.9459, -3.1906, 'Forrest Road');
+  const abbotsford = await pub('The Abbotsford', 55.9535, -3.1923, 'Rose Street');
+  const ago = (days, hour) => {
+    const d = new Date(Date.now() - days * 86_400_000);
+    d.setUTCHours(hour, 0, 0, 0);
+    return d.toISOString();
+  };
+  for (const [venue, at] of [
+    [bow, ago(3, 18)],
+    [sandy, ago(3, 19)],
+    [abbotsford, ago(3, 21)],
+    [sandy, ago(2, 19)],
+    [bow, ago(2, 20)],
+  ]) {
+    await q(`insert into public.logs (id, user_id, beer_id, venue_id, drunk_at, rating, volume_ml) values (gen_random_uuid(), $1, $2, $3, $4, 7, 568)`, [me.id, beer.id, venue, at]);
+  }
+  await A.page.goto(`${site.url}/#/stats`);
+  await A.page.reload();
+  await A.page.getByRole('link', { name: 'See them on a map' }).click();
+  const chart = A.page.locator('.constellation');
+  const areas = A.page.getByRole('group', { name: 'Area' });
+  const stars = (n) => A.page.waitForFunction((k) => document.querySelectorAll('.star-layer svg .star').length === k, n);
+  await areas.getByRole('button', { name: 'Edinburgh' }).click();
+  await areas.locator('button[aria-pressed="true"]', { hasText: 'Edinburgh' }).waitFor();
+  // only what's in view is drawn: Edinburgh's three, not the places hundreds of miles away
+  await stars(3);
+  const view = A.page.getByRole('group', { name: 'Show the pints as' });
+  await view.getByRole('button', { name: 'Nights out' }).click();
+  // The Bow Bar – Sandy Bell’s was walked on both nights; Sandy Bell’s – The Abbotsford on one. (Two days
+  // ago also has the beer logged in York by an earlier step: a night's stops elsewhere don't stop it counting here.)
+  await A.page.waitForFunction(() => document.querySelectorAll('.star-layer svg .walk').length === 2);
+  await A.page.getByText('2 nights out at two or more places in Edinburgh. The longest: 3 places on').waitFor();
+  await A.page.getByText(/Most walked: (The Bow Bar – Sandy Bell’s|Sandy Bell’s – The Bow Bar), 2 nights\./).waitFor();
+  await chart.locator('svg .hit-line').first().dispatchEvent('click');
+  assert.match(await chart.locator('.tooltip').innerText(), /2\s*nights out/);
+  // the replay starts on the first day and ends with everything back
+  await view.getByRole('button', { name: 'Stars' }).click();
+  await A.page.getByRole('button', { name: 'Replay the season' }).click();
+  await chart.locator('.replay-date').waitFor();
+  const [day, sofar] = await chart.locator('.replay-date text').allTextContents();
+  assert.match(day, /^\w{3} \d{1,2} \w{3}$/);
+  assert.match(sofar, /^\d+(\.\d)? pints? so far$/);
+  await A.page.getByRole('button', { name: 'Stop' }).waitFor();
+  await chart.locator('.replay-date').waitFor({ state: 'detached', timeout: 15_000 });
+  await A.page.getByRole('button', { name: 'Replay the season' }).waitFor();
+  await stars(3);
+  // every area as one star, labelled; tapping one offers to zoom in to it
+  await areas.getByRole('button', { name: 'All of them' }).click();
+  await A.page.getByText(/^Zoomed out, each star is a whole area/).waitFor();
+  await areas.locator('button[aria-pressed="true"]', { hasText: 'All of them' }).waitFor();
+  await stars((await areas.getByRole('button').count()) - 1);
+  await chart.locator('svg .star-label', { hasText: 'Edinburgh · 5 pints' }).waitFor();
+  await chart.locator('svg .hit[data-star="Edinburgh"]').dispatchEvent('click');
+  await A.page.getByRole('button', { name: 'Zoom in to Edinburgh' }).click();
+  await areas.locator('button[aria-pressed="true"]', { hasText: 'Edinburgh' }).waitFor();
+  await stars(3);
+});
+
 if (SHOTS) await screenshots();
 
 await browser.close();
@@ -1217,6 +1444,33 @@ async function screenshots() {
     await A.page.getByRole('heading', { name: 'Different beers vs target' }).waitFor();
     await A.page.waitForTimeout(300);
     await A.page.screenshot({ path: join(out, `stats-${name}.png`), fullPage: true });
+    await A.page.goto(`${site.url}/#/map`);
+    await A.page.getByRole('heading', { name: 'Where the pints were' }).waitFor();
+    await A.page.waitForFunction(() => document.querySelectorAll('.star-map img.leaflet-tile').length >= 4 && [...document.querySelectorAll('.star-map img.leaflet-tile')].every((t) => t.complete));
+    await A.page.waitForTimeout(600);
+    await A.page.screenshot({ path: join(out, `map-${name}.png`), fullPage: true, style: WHOLE });
+    const view = A.page.getByRole('group', { name: 'Show the pints as' });
+    for (const [label, file] of [
+      ['Heat', 'heat'],
+      ['Nights out', 'nights'],
+    ]) {
+      await view.getByRole('button', { name: label }).click();
+      await A.page.waitForTimeout(300);
+      await A.page.screenshot({ path: join(out, `map-${file}-${name}.png`), fullPage: true, style: WHOLE });
+    }
+    await view.getByRole('button', { name: 'Stars' }).click();
+    await A.page.getByRole('button', { name: 'Replay the season' }).click();
+    await A.page.waitForTimeout(2600);
+    await A.page.screenshot({ path: join(out, `map-replay-${name}.png`), fullPage: true, style: WHOLE });
+    await A.page.getByRole('button', { name: 'Stop' }).click();
+    await A.page.getByRole('button', { name: 'Hide the streets' }).click();
+    await A.page.waitForTimeout(300);
+    await A.page.screenshot({ path: join(out, `map-sky-${name}.png`), fullPage: true, style: WHOLE });
+    await A.page.getByRole('button', { name: 'Show the streets' }).click();
+    await A.page.getByRole('group', { name: 'Area' }).getByRole('button', { name: 'All of them' }).click();
+    await A.page.waitForTimeout(800);
+    await A.page.waitForFunction(() => [...document.querySelectorAll('.star-map img.leaflet-tile')].every((t) => t.complete));
+    await A.page.screenshot({ path: join(out, `map-all-${name}.png`), fullPage: true, style: WHOLE });
   }
   await A.page.evaluate(() => localStorage.setItem('beer1000-theme', 'light'));
   await A.page.goto(`${site.url}/#/log`);
@@ -1248,15 +1502,56 @@ async function screenshots() {
 async function seedMonth() {
   const people = await q(`select id, display_name from public.profiles order by colour_slot`);
   const crown = (await q(`select id from public.venues where name = 'The Crown'`))[0].id;
-  const venues = [crown];
-  for (const [name, kind, lat, lng] of [
-    ['North Bar', 'bar', 53.8007, -1.5492],
-    ['Whitelocks', 'pub', 53.7975, -1.5428],
-    ['Northern Monk Refectory', 'brewery', 53.7924, -1.5545],
-    ['The Grove', 'pub', 53.7926, -1.5491],
+  const add = async ([name, kind, lat, lng, address]) =>
+    (await q(`insert into public.venues (name, kind, lat, lng, address) values ($1, $2, $3, $4, $5) returning id`, [name, kind, lat, lng, address]))[0].id;
+  // home is Sheffield: a few locals, plenty of places tried once or twice (the number is how often it's picked)
+  const locals = [];
+  for (const [weight, ...v] of [
+    [9, 'The York', 'pub', 53.3808, -1.4985, 'Fulwood Road, Sheffield'],
+    [6, 'The Fat Cat', 'pub', 53.3891, -1.4728, 'Alma Street, Sheffield'],
+    [6, 'Kelham Island Tavern', 'pub', 53.3893, -1.471, 'Russell Street, Sheffield'],
+    [5, 'Sheffield Tap', 'bar', 53.3781, -1.4625, 'Sheaf Street, Sheffield'],
+    [4, 'The Rutland Arms', 'pub', 53.3767, -1.4666, 'Brown Street, Sheffield'],
+    [4, 'The Fox and Duck', 'pub', 53.381, -1.4992, 'Fulwood Road, Sheffield'],
+    [3, 'Shakespeare’s', 'pub', 53.3866, -1.4714, 'Gibraltar Street, Sheffield'],
+    [2, 'The Grapes', 'pub', 53.3818, -1.4741, 'Trippet Lane, Sheffield'],
+    [2, 'The Red Deer', 'pub', 53.38, -1.478, 'Pitt Street, Sheffield'],
+    [2, 'The Bath Hotel', 'pub', 53.3793, -1.48, 'Victoria Street, Sheffield'],
+    [2, 'The Wellington', 'pub', 53.3871, -1.4767, 'Henry Street, Sheffield'],
+    [2, 'The Gardeners Rest', 'pub', 53.3949, -1.4757, 'Neepsend Lane, Sheffield'],
+    [2, 'The Closed Shop', 'pub', 53.3866, -1.4955, 'Commonside, Sheffield'],
+    [2, 'The Broadfield', 'pub', 53.362, -1.485, 'Abbeydale Road, Sheffield'],
+    [1, 'The Harlequin', 'pub', 53.387, -1.465, 'Nursery Street, Sheffield'],
+    [1, 'The Sheaf View', 'pub', 53.3594, -1.472, 'Gleadless Road, Sheffield'],
+    [1, 'The Princess Royal', 'pub', 53.387, -1.505, 'Slinn Street, Sheffield'],
+    [1, 'The Ranmoor Inn', 'pub', 53.3742, -1.518, 'Fulwood Road, Sheffield'],
+    [1, 'Two Thirds Beer Co', 'bar', 53.3698, -1.4974, 'Sharrow Vale Road, Sheffield'],
+    [1, 'The Old Queen’s Head', 'pub', 53.3794, -1.4636, 'Pond Hill, Sheffield'],
   ]) {
-    venues.push((await q(`insert into public.venues (name, kind, lat, lng) values ($1, $2, $3, $4) returning id`, [name, kind, lat, lng]))[0].id);
+    const id = await add(v);
+    for (let i = 0; i < weight; i++) locals.push(id);
   }
+  // and three trips away: a day in Leeds, a weekend in Brussels, a Saturday in Manchester
+  const leeds = [crown];
+  for (const v of [
+    ['North Bar', 'bar', 53.8007, -1.5492, 'New Briggate, Leeds'],
+    ['Whitelocks', 'pub', 53.7975, -1.5428, 'Turk’s Head Yard, Leeds'],
+    ['Northern Monk Refectory', 'brewery', 53.7924, -1.5545, 'Marshall Street, Leeds'],
+    ['The Grove', 'pub', 53.7926, -1.5491, 'Back Row, Leeds'],
+  ]) {
+    leeds.push(await add(v));
+  }
+  const brussels = [];
+  for (const v of [
+    ['Delirium Café', 'bar', 50.8486, 4.3537, 'Impasse de la Fidélité, Brussels'],
+    ['Moeder Lambic Fontainas', 'bar', 50.8457, 4.3463, 'Place Fontainas, Brussels'],
+    ['À la Mort Subite', 'pub', 50.8481, 4.3567, 'Rue Montagne-aux-Herbes-Potagères, Brussels'],
+    ['Cantillon', 'brewery', 50.8357, 4.336, 'Rue Gheude, Brussels'],
+  ]) {
+    brussels.push(await add(v));
+  }
+  const manchester = [await add(['Port Street Beer House', 'bar', 53.483, -2.2335, 'Port Street, Manchester'])];
+  const trips = { '2026-11-21': leeds, '2026-12-04': brussels, '2026-12-05': brussels, '2026-12-06': brussels, '2026-12-12': manchester };
   // one Home each: reuse theirs if a step already logged at Home
   const home =
     (await q(`select id from public.venues where kind = 'home' and created_by = $1`, [people[0].id]))[0]?.id ??
@@ -1295,24 +1590,27 @@ async function seedMonth() {
   for (let d = 0; start + d * 86_400_000 < now; d++) {
     const day = new Date(start + d * 86_400_000);
     const dow = (day.getUTCDay() + 6) % 7;
-    const sessions = dow >= 4 ? 2 : rnd() < 0.35 ? 1 : 0;
+    const trip = trips[day.toISOString().slice(0, 10)];
+    const sessions = trip ? 3 : dow >= 4 ? 2 + (rnd() < 0.4 ? 1 : 0) : rnd() < 0.35 ? 1 : 0;
     for (let s = 0; s < sessions; s++) {
-      const who = people.filter(() => rnd() < 0.7);
-      const venue = pick(venues);
-      const hour = dow >= 5 ? 13 + Math.floor(rnd() * 9) : 18 + Math.floor(rnd() * 4);
+      const who = trip ? people : people.filter(() => rnd() < 0.7);
+      const venue = pick(trip ?? locals);
+      // one session after another, so a night out moves from pub to pub
+      const hour = (dow >= 5 ? 13 : 18) + s * 3 + Math.floor(rnd() * 2);
       for (const p of who) {
         const n = 1 + Math.floor(rnd() * 3);
         for (let k = 0; k < n; k++) {
           const at = new Date(day.getTime() + (hour + k) * 3_600_000 + Math.floor(rnd() * 50) * 60_000);
           if (at.getTime() > now) continue;
-          const useHome = rnd() < 0.08 && p.id === people[0].id;
+          const useHome = !trip && rnd() < 0.08 && p.id === people[0].id;
+          const noPlace = !useHome && rnd() < 0.03;
           await q(
             `insert into public.logs (id, user_id, beer_id, venue_id, drunk_at, rating, volume_ml, serve, price_pence, photo_path, thumb_path)
              values (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $9)`,
             [
               p.id,
               rnd() < 0.8 ? pick(beers) : beers[Math.floor(rnd() * 8)],
-              useHome ? home : venue,
+              useHome ? home : noPlace ? null : venue,
               at.toISOString(),
               Math.max(1, Math.min(10, Math.round(5 + rnd() * 4 + (rnd() < 0.15 ? -3 : 0)))),
               pick([568, 568, 568, 284, 189, 330, 440]),

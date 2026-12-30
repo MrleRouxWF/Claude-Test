@@ -69,9 +69,11 @@ tested whatever the date.
   sum to the group total, then different beers, then pints’ worth. Drinking is shown in **pints’ worth** (volume ÷
   `PINT_ML`, 568 ml; `pints()`/`pintsText()` in `format.ts`) everywhere: tiles, charts, places, breweries, fun facts.
   The number of logs is still kept (`drinks`) but not shown.
-- **Styles** (`src/lib/styles.ts`, 86 in nine families) are free text in the database (≤ 40 characters), so adding
+- **Styles** (`src/lib/styles.ts`, 108 in nine families) are free text in the database (≤ 40 characters), so adding
   one needs no migration. A new style needs words in `STYLE_WORDS` (`lists.ts`) and a rule in `STYLE_RULES` (`off.ts`)
-  placed before any broader rule that would catch it; tests check that every style’s own name maps to itself. Keep
+  placed before any broader rule that would catch it; tests check that every style’s own name maps to itself. Another
+  name for the same style (NEIPA for Hazy IPA) is an entry in `STYLE_AKA`, shown in the list, never a second style;
+  a sub-type that drinkers tell apart (Oat Cream IPA, Chocolate Stout) is a style of its own. Keep
   the nine families (the charts use them); cider is anything in the cider family (`isCider`). A phone on an older
   version shows a style it doesn’t know as no style in the form (the value is kept) and charts it under Strong &
   specialty until it reloads.
@@ -127,6 +129,25 @@ tested whatever the date.
   video frame on screen, and stops the camera as soon as a photo is taken, while the page is hidden and on close.
   *Camera app* falls back to the file inputs, which stay in the DOM (the e2e run sets files on them directly). Photos
   and barcode scans share it. The e2e run uses Chromium’s fake camera (`--use-fake-device-for-media-stream`).
+- **The map screen** (`src/lib/map.ts`, `src/screens/MapScreen.tsx`, `#/map`, linked from Stats → Places) draws only
+  places with a position, from the same in-season logs as the stats; Home has no position by design and is never
+  drawn, and the screen says how many pints’ worth it leaves out (Home, no place). Areas are places chained within
+  `AREA_KM` (25 km), named by the town most of their pints were in (`townOf`, the end of the OSM address). A *night*
+  is one person’s beer day at two or more places on the map, stops in time order (`nights`); `steps` are pints per
+  place per beer day, for the replay. The picture (`src/components/StarMap.tsx`, lazy-loaded by `MapView`) is Leaflet
+  for the streets and the moving, with the stars, lines, hexagons and labels drawn by React in an SVG inside the
+  map’s container (`.star-layer`, so drags still reach Leaflet), placed with `latLngToContainerPoint` and redrawn
+  once a frame on `move`/`zoom`; hidden while Leaflet animates a zoom. Anything tappable in it needs its class in the
+  map’s `click` handler (`.hit, .hit-line, .hex`) or Leaflet’s click clears it straight away. The drawing maths is
+  pure, in `src/lib/mapDraw.ts` (tested): below `AREA_ZOOM` (11) each area is one star; heat hexagons are binned in
+  the map’s world pixels so they keep still while it pans; an area’s nights keep only its own stops (a day trip’s
+  evening counts there without the lunch back home); labels are greedy and skip rather than overlap; only what’s near
+  the frame is drawn. OpenStreetMap’s tiles are used under their usage policy: keep the “© OpenStreetMap” credit, and
+  keep `referrerPolicy: 'strict-origin-when-cross-origin'` on the tile layer, because `public/_headers` sends no
+  Referer anywhere and the tile servers refuse requests without one. Don’t cache tiles in the service worker or
+  prefetch them (the policy bans bulk downloading). With no tiles (hidden, or none loaded) the container gets `.sky`.
+  On touch screens (`pointer: coarse`) one-finger dragging is off so the page scrolls; two fingers pan and zoom.
+  The e2e run serves stand-in tiles for `tile.openstreetmap.org` and checks the Referer it gets.
 - **Migrations:** `0001_init.sql` to `0004_link_typed_places.sql` are live; never edit them. Add `0005_….sql` etc.
   (change a function they define by redefining it in the new file, as 0004 does), test locally, apply it (setup
   script or connector) and record the file name in `private.schema_migrations`. Check what landed by comparing `md5(prosrc)` per function with a local load of the

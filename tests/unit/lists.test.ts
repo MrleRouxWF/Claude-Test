@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { csvRow, listToText, looseBreweryKey, matchItems, MAX_ITEMS, MAX_TEXT, parseList, STYLE_WORDS, styleFromName, styleWords, tidyCase } from '../../src/lib/lists';
-import { ALL_STYLES } from '../../src/lib/styles';
+import { ALL_STYLES, STYLE_AKA, styleLabel } from '../../src/lib/styles';
 import { beerKey } from '../../src/lib/normalize';
 import type { Beer, ListItem } from '../../src/lib/types';
 
@@ -91,7 +91,7 @@ Kirkstall | Dissolution Extra IPA | 6.0% | IPA`;
     expect(csvRow('a,"say ""hi""",c')).toEqual(['a', 'say "hi"', 'c']);
     expect(brief('Brewery,Beer,ABV\n"Fuller, Smith & Turner",London Pride,4.1\nKernel,Table Beer,3.1')).toEqual([
       'Fuller, Smith & Turner / London Pride / 4.1',
-      'Kernel / Table Beer / 3.1',
+      'Kernel / Table Beer / Table Beer / 3.1', // the name gives the style away
     ]);
   });
 
@@ -201,6 +201,41 @@ describe('styles in lists', () => {
     expect(styleWords('Flavoured Cider')).toBe('Fruit Cider');
   });
 
+  it('knows the other names stouts, IPAs, pilsners and Belgian beers go by', () => {
+    expect(styleWords('NEIPA')).toBe('Hazy IPA');
+    expect(styleWords('Oat IPA')).toBe('Oat Cream IPA');
+    expect(styleWords('Fruit IPA')).toBe('Fruited IPA');
+    expect(styleWords('NZ IPA')).toBe('New Zealand IPA');
+    expect(styleWords('Choc Stout')).toBe('Chocolate Stout');
+    expect(styleWords('Golden Stout')).toBe('White Stout');
+    expect(styleWords('Vanilla Stout')).toBe('Flavoured Stout');
+    expect(styleWords('Dry Stout')).toBe('Irish Stout');
+    expect(styleWords('Export Stout')).toBe('Foreign Extra Stout');
+    expect(styleWords('Plum Porter')).toBe('Flavoured Porter');
+    expect(styleWords('Double Porter')).toBe('Imperial Porter');
+    expect(styleWords('Czech Pils')).toBe('Czech Pilsner');
+    expect(styleWords('German Pils')).toBe('German Pilsner');
+    expect(styleWords('Italian Pils')).toBe('Italian Pilsner');
+    expect(styleWords('Alt')).toBe('Altbier');
+    expect(styleWords('Amber Lager')).toBe('Vienna Lager');
+    expect(styleWords('Pastry Sour')).toBe('Smoothie Sour');
+    expect(styleWords('Brett')).toBe('Wild Ale');
+    expect(styleWords('Belgian Strong Dark Ale')).toBe('Belgian Dark Strong');
+    expect(styleWords('Golden Strong Ale')).toBe('Belgian Golden Strong');
+    expect(styleWords('Belgian Fruit')).toBe('Belgian Fruit Beer');
+    expect(styleWords('Winter Ale')).toBe('Winter Warmer');
+    expect(styleWords('Honey Ale')).toBe('Honey Beer');
+  });
+
+  it('reads every other name the style list shows as its style', () => {
+    for (const [style, aka] of Object.entries(STYLE_AKA)) {
+      expect(ALL_STYLES).toContain(style);
+      for (const name of aka.split(', ')) expect(styleWords(name)).toBe(style);
+    }
+    expect(styleLabel('Hazy IPA')).toBe('Hazy IPA (NEIPA)');
+    expect(styleLabel('IPA')).toBe('IPA');
+  });
+
   it('reads every style’s own name as that style, and only gives styles the app offers', () => {
     for (const style of ALL_STYLES) expect(styleWords(style)).toBe(style);
     for (const style of Object.values(STYLE_WORDS)) expect(ALL_STYLES).toContain(style);
@@ -215,6 +250,11 @@ describe('styles in lists', () => {
     expect(styleFromName('Mosaic Hazy Double IPA')).toBe('Hazy Double IPA'); // the longest ending wins
     expect(styleFromName('Pacific Cold IPA')).toBe('Cold IPA');
     expect(styleFromName('Oktoberfest Festbier')).toBe('Festbier');
+    expect(styleFromName('Double Chocolate Stout')).toBe('Chocolate Stout');
+    expect(styleFromName('Plum Porter')).toBe('Flavoured Porter');
+    expect(styleFromName('Uerige Alt')).toBe('Altbier');
+    expect(styleFromName('Table Beer')).toBe('Table Beer');
+    expect(styleFromName('Moo Brew Oat Cream IPA')).toBe('Oat Cream IPA');
     expect(styleFromName('Pale Rider')).toBeNull();
     expect(styleFromName('Ruby Red')).toBeNull();
   });

@@ -101,7 +101,7 @@ Rooster's | Yankee | Pale Ale | 4.3
 Kelham Island | Pale Rider | Pale Ale | 5.2
 Moorhouse's | Pendle Witches Brew | Best Bitter | 5.1
 Moorhouse's | Blond Witch | Golden Ale | 4.5
-Titanic | Plum Porter | Porter | 4.9
+Titanic | Plum Porter | Flavoured Porter | 4.9
 Thornbridge | Lord Marples | Bitter | 4.0
 Woodforde's | Wherry | Bitter | 3.8
 Woodforde's | Nelson's Revenge | Best Bitter | 4.5
@@ -160,7 +160,7 @@ Vocation | Heart & Soul | Session IPA | 4.4
 Vocation | Life & Death | IPA | 6.5
 Five Points | Pale | Pale Ale | 4.4
 Five Points | Railway Porter | Porter | 4.8
-The Kernel | Table Beer | Pale Ale |
+The Kernel | Table Beer | Table Beer |
 The Kernel | Export Stout London 1890 | Imperial Stout |
 Verdant | Lightbulb | Pale Ale | 4.5
 Verdant | Even Sharks Need Water | Hazy IPA | 6.5
@@ -188,11 +188,11 @@ Bristol Beer Factory | Southville Hop | IPA | 6.5
     name: 'On the bar',
     note: 'Lagers, stouts and smooth beers on the bar in most pubs.',
     text: `
-Guinness | Guinness Draught | Stout | 4.2
-Guinness | Guinness Foreign Extra Stout | Stout | 7.5
+Guinness | Guinness Draught | Irish Stout | 4.2
+Guinness | Guinness Foreign Extra Stout | Foreign Extra Stout | 7.5
 Guinness | Hop House 13 | Lager | 4.1
-Murphy's | Murphy's Irish Stout | Stout | 4.0
-Beamish | Beamish Irish Stout | Stout | 4.1
+Murphy's | Murphy's Irish Stout | Irish Stout | 4.0
+Beamish | Beamish Irish Stout | Irish Stout | 4.1
 Kilkenny | Kilkenny | Red Ale | 4.3
 Smithwick's | Smithwick's Red Ale | Red Ale | 3.8
 John Smith's | John Smith's Extra Smooth | Bitter | 3.6
@@ -213,7 +213,7 @@ Corona | Corona Extra | Lager | 4.5
 Budweiser | Budweiser | Lager |
 Beck's | Beck's | Pilsner |
 Staropramen | Staropramen | Lager |
-Pilsner Urquell | Pilsner Urquell | Pilsner | 4.4
+Pilsner Urquell | Pilsner Urquell | Czech Pilsner | 4.4
 Budvar | Budvar Original | Lager | 5.0
 Asahi | Asahi Super Dry | Lager |
 Kirin | Kirin Ichiban | Lager |
@@ -237,18 +237,18 @@ Efes | Efes Pilsener | Pilsner | 5.0
     name: 'World beers',
     note: 'Belgian, German, Czech and American beers from supermarkets and bottle shops.',
     text: `
-Duvel | Duvel | Belgian Strong | 8.5
-Chimay | Chimay Blue | Belgian Strong | 9.0
+Duvel | Duvel | Belgian Golden Strong | 8.5
+Chimay | Chimay Blue | Belgian Dark Strong | 9.0
 Chimay | Chimay Red | Dubbel | 7.0
 Chimay | Chimay Tripel | Tripel | 8.0
 Westmalle | Westmalle Dubbel | Dubbel | 7.0
 Westmalle | Westmalle Tripel | Tripel | 9.5
-Rochefort | Rochefort 8 | Belgian Strong | 9.2
+Rochefort | Rochefort 8 | Belgian Dark Strong | 9.2
 Rochefort | Rochefort 10 | Quadrupel | 11.3
 Orval | Orval | | 6.2
 La Trappe | La Trappe Quadrupel | Quadrupel | 10.0
 St Bernardus | St Bernardus Abt 12 | Quadrupel | 10.0
-Delirium | Delirium Tremens | Belgian Strong | 8.5
+Delirium | Delirium Tremens | Belgian Golden Strong | 8.5
 Bosteels | Pauwel Kwak | Belgian Strong | 8.4
 Bosteels | Tripel Karmeliet | Tripel | 8.4
 Leffe | Leffe Blonde | Belgian Blonde | 6.6
@@ -256,7 +256,7 @@ Leffe | Leffe Brune | Dubbel | 6.5
 Hoegaarden | Hoegaarden | Witbier |
 De Halve Maan | Brugse Zot Blond | Belgian Blonde | 6.0
 Achouffe | La Chouffe | Belgian Blonde | 8.0
-Gulden Draak | Gulden Draak | Belgian Strong | 10.5
+Gulden Draak | Gulden Draak | Belgian Dark Strong | 10.5
 Lindemans | Lindemans Kriek | Fruit Lambic | 3.5
 Lindemans | Lindemans Framboise | Fruit Lambic | 2.5
 Rodenbach | Rodenbach Grand Cru | Flanders Red | 6.0
@@ -272,9 +272,9 @@ Weihenstephaner | Vitus | Weizenbock | 7.7
 Franziskaner | Hefe-Weissbier | Hefeweizen | 5.0
 Augustiner | Lagerbier Hell | Helles | 5.2
 Spaten | Münchner Hell | Helles | 5.2
-Bitburger | Bitburger Premium Pils | Pilsner | 4.8
-Warsteiner | Warsteiner Premium Pilsener | Pilsner | 4.8
-Krombacher | Krombacher Pils | Pilsner | 4.8
+Bitburger | Bitburger Premium Pils | German Pilsner | 4.8
+Warsteiner | Warsteiner Premium Pilsener | German Pilsner | 4.8
+Krombacher | Krombacher Pils | German Pilsner | 4.8
 Schlenkerla | Aecht Schlenkerla Rauchbier Märzen | Smoked Beer | 5.1
 Ayinger | Celebrator | Doppelbock | 6.7
 Köstritzer | Köstritzer Schwarzbier | Schwarzbier | 4.8
@@ -295,7 +295,7 @@ Red Stripe | Red Stripe | Lager |
     note: 'Beers of 0.5% and under. They count towards the total only if your rules include alcohol-free beers.',
     text: `
 Lucky Saint | Unfiltered Lager | Lager | 0.5
-Guinness | Guinness 0.0 | Stout | 0.0
+Guinness | Guinness 0.0 | Irish Stout | 0.0
 Heineken | Heineken 0.0 | Lager | 0.0
 Peroni | Peroni Nastro Azzurro 0.0 | Lager | 0.0
 Corona | Corona Cero | Lager | 0.0
