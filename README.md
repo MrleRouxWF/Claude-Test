@@ -41,6 +41,12 @@ It is a web app you add to your home screen (a PWA): no app store, nothing to pa
 - **Stats.** New beers each week, pints by day of the week and time of day, a heatmap, a calendar, best, worst and
   most divisive beers, ratings, styles, strength, places, breweries, fun facts and money spent. Every chart has a
   table view. Drinking is measured in *pints’ worth*, so a third counts as 0.3 of a pint and a 440 can as 0.8.
+- **Map.** Stats → Places → *See them on a map*: a beer compass. Your local (the place with the most pints’ worth) is
+  in the middle, and every other place sits in its true direction from it, further out the further away it is. The
+  rings stretch, so the pub round the corner and a weekend in Brussels fit on one picture. Bigger dots for more pints’
+  worth, coloured by whoever’s had the most there; tap one for its numbers. Pick a person and the middle moves to
+  their local. It’s drawn by the app itself, so it works with no signal. Logs at Home or with no place aren’t drawn;
+  the screen says how much they add up to.
 - **Practice run.** Anything logged before the start date is a practice run, kept apart from the real count.
 - **Beer lists.** Paste in a festival programme, a pub’s tap list or a bottle shop’s shelf and see at a glance which
   beers are new to the group. Tap one to log it. Lists are shared with the group and work with no signal. The app also
@@ -320,11 +326,12 @@ server reads first.
 
 | Where | What |
 | --- | --- |
-| `src/screens/` | Home, Log (new and edit), Beers, Beer, Lists, Person, Place, Stats, Me, sign-in |
+| `src/screens/` | Home, Log (new and edit), Beers, Beer, Lists, Person, Place, Stats, Map, Me, sign-in |
 | `src/components/` | Beer and place pickers, the camera, charts, shared bits, icons |
 | `src/lib/sync.ts` | Talking to Supabase; the offline outbox (IndexedDB) and its retry rules |
 | `src/lib/store.ts` | App state, and merging uploaded data with logs still waiting to upload |
 | `src/lib/stats.ts` | Every number: rules, finds, pace, leaderboard, breakdowns, fun facts |
+| `src/lib/map.ts`, `src/components/Compass.tsx` | The map’s places, areas, distances and directions; the beer compass drawn in SVG |
 | `src/lib/normalize.ts`, `fuzzy.ts` | Beer identity and near-duplicate search (mirrors the SQL) |
 | `src/lib/venues.ts`, `placeSearch.ts` | OpenStreetMap lookup, pub ranking, and finding a place by name or postcode |
 | `src/lib/lists.ts` | Reading pasted beer lists (festival programmes, tap lists, spreadsheets) and matching them to the group’s beers |

@@ -1220,3 +1220,47 @@ code {
 .kv dd {
   margin: 0;
 }
+
+/* ---- beer compass (the map drawn in SVG: no map server) */
+.compass .face {
+  fill: var(--surface-2);
+}
+.compass .ring {
+  fill: none;
+  stroke: var(--grid);
+  stroke-width: 1.5px;
+}
+.compass .spoke {
+  stroke: var(--grid);
+  stroke-width: 1px;
+  stroke-dasharray: 2 4;
+}
+.compass .ring-label {
+  fill: var(--ink-3);
+  font-size: 10px;
+  paint-order: stroke;
+  stroke: var(--surface-2);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+.compass .point {
+  fill: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+.compass .dot {
+  stroke: var(--surface);
+  stroke-width: 2px;
+}
+.compass .dot.picked {
+  stroke: var(--ink);
+}
+.compass .dot-label,
+.compass .local-label {
+  fill: var(--ink);
+  paint-order: stroke;
+  stroke: var(--surface-2);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+  pointer-events: none;
+}

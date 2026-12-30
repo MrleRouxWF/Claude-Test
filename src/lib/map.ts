@@ -50,6 +50,18 @@ export function distanceKm(aLat: number, aLng: number, bLat: number, bLng: numbe
   return 2 * EARTH_KM * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
+/** The direction from one point to another, in degrees clockwise from north (the initial bearing). */
+export function bearingDeg(aLat: number, aLng: number, bLat: number, bLng: number): number {
+  const [p1, p2, dl] = [rad(aLat), rad(bLat), rad(bLng - aLng)];
+  const y = Math.sin(dl) * Math.cos(p2);
+  const x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl);
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+
+const POINTS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+/** The nearest of the eight compass points. */
+export const compassPoint = (deg: number) => POINTS[Math.round((((deg % 360) + 360) % 360) / 45) % 8];
+
 /** The town at the end of an OpenStreetMap address (“12 Fulwood Road, Sheffield”), if it has one. */
 export function townOf(address: string | null): string | null {
   if (!address) return null;

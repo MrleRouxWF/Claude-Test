@@ -486,6 +486,24 @@ await step('the map lists the places with a position, for everyone or one person
   await card.getByRole('button', { name: 'Show chart' }).click();
 });
 
+await step('the compass: the local in the middle, rings at round distances, each place’s numbers on a tap', async () => {
+  const chart = A.page.locator('.compass');
+  await chart.locator('svg .dot').first().waitFor();
+  const rings = await chart.locator('svg .ring-label').allTextContents();
+  assert.ok(rings.length >= 2 && rings.every((t) => /^\d[\d,.]* (m|km)$/.test(t)), JSON.stringify(rings));
+  for (const t of ['N', 'E', 'S', 'W']) await chart.locator('svg .point', { hasText: t }).first().waitFor();
+  // the local is the place with the most pints, named in the middle
+  const local = await chart.locator('svg .local-label').textContent();
+  await A.page.getByText(`${local}, your local, is in the middle.`).waitFor();
+  await chart.locator(`svg .hit[data-place="${local}"]`).dispatchEvent('pointerdown');
+  assert.match(await chart.locator('.tooltip').innerText(), /Your local/);
+  await A.page.getByRole('link', { name: `Open ${local} ›` }).click();
+  await A.page.getByRole('heading', { name: local }).waitFor();
+  await A.page.goBack();
+  await chart.locator('svg .dot').first().waitFor();
+  if ((await chart.locator('svg .dot').count()) === 1) await A.page.getByText('Only one place so far.').waitFor();
+});
+
 await step('a member can only edit their own logs', async () => {
   const theirs = (await q(`select l.id from public.logs l join public.profiles p on p.id = l.user_id where p.display_name = 'Sam' limit 1`))[0].id;
   await A.page.goto(`${site.url}/#/edit/${theirs}`);
@@ -1207,6 +1225,42 @@ await step('the barcode button uses the same camera; “Camera app”, and a cam
   await page.reload(); // the phone's own camera again
 });
 
+// last, because it adds logs on earlier days that no step above expects
+await step('the compass puts a weekend away in its direction and distance, and moves to whoever is picked', async () => {
+  const [me] = await q(`select id from public.profiles where display_name = 'Jamie'`);
+  const [beer] = await q(`select id from public.beers order by name limit 1`);
+  const pub = async (name, lat, lng, street) =>
+    (await q(`insert into public.venues (name, kind, lat, lng, address) values ($1, 'pub', $2, $3, $4) returning id`, [name, lat, lng, `${street}, Edinburgh`]))[0].id;
+  const bow = await pub('The Bow Bar', 55.9486, -3.1937, 'Victoria Street');
+  const sandy = await pub('Sandy Bell’s', 55.9459, -3.1906, 'Forrest Road');
+  for (const [venue, days] of [
+    [bow, 3],
+    [sandy, 3],
+    [sandy, 2],
+  ]) {
+    const at = new Date(Date.now() - days * 86_400_000);
+    at.setUTCHours(19, 0, 0, 0);
+    await q(`insert into public.logs (id, user_id, beer_id, venue_id, drunk_at, rating, volume_ml) values (gen_random_uuid(), $1, $2, $3, $4, 7, 568)`, [me.id, beer.id, venue, at.toISOString()]);
+  }
+  await A.page.goto(`${site.url}/#/stats`);
+  await A.page.reload();
+  await A.page.getByRole('link', { name: 'See them on a map' }).click();
+  const chart = A.page.locator('.compass');
+  await chart.locator('svg .hit[data-place="The Bow Bar"]').waitFor();
+  const local = await chart.locator('svg .local-label').textContent();
+  const POINT = '(N|NE|E|SE|S|SW|W|NW)';
+  // Edinburgh is labelled with how far and which way; the furthest pint is there
+  const labels = await chart.locator('svg .dot-label').allTextContents();
+  assert.ok(labels.some((t) => new RegExp(`^Edinburgh · \\d[\\d,]* km ${POINT}$`).test(t)), JSON.stringify(labels));
+  await A.page.getByText(new RegExp(`% of the pints were within 1 km of ${local}.*The furthest: (The Bow Bar|Sandy Bell’s), \\d[\\d,]* km ${POINT}\\.`)).waitFor();
+  await chart.locator('svg .hit[data-place="Sandy Bell’s"]').dispatchEvent('pointerdown');
+  assert.match(await chart.locator('.tooltip').innerText(), new RegExp(`\\d[\\d,]* km ${POINT}\\s+from ${local}`));
+  // one person: the middle is their local
+  await A.page.getByRole('group', { name: 'Whose pints' }).getByRole('button', { name: 'Sam' }).click();
+  await A.page.getByText(/, Sam’s local, is in the middle\./).waitFor();
+  await A.page.getByRole('group', { name: 'Whose pints' }).getByRole('button', { name: 'Everyone' }).click();
+});
+
 if (SHOTS) await screenshots();
 
 await browser.close();
@@ -1237,7 +1291,10 @@ async function screenshots() {
     await A.page.goto(`${site.url}/#/map`);
     await A.page.getByRole('heading', { name: 'Where the pints were' }).waitFor();
     await A.page.waitForTimeout(600);
-    await A.page.screenshot({ path: join(out, `map-${name}.png`), fullPage: true });
+    await A.page.screenshot({ path: join(out, `map-${name}.png`), fullPage: true, style: WHOLE });
+    await A.page.getByRole('group', { name: 'Whose pints' }).getByRole('button', { name: 'Sam' }).click();
+    await A.page.waitForTimeout(300);
+    await A.page.screenshot({ path: join(out, `map-sam-${name}.png`), fullPage: true, style: WHOLE });
   }
   await A.page.evaluate(() => localStorage.setItem('beer1000-theme', 'light'));
   await A.page.goto(`${site.url}/#/log`);

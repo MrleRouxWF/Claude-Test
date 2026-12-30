@@ -127,6 +127,14 @@ tested whatever the date.
   video frame on screen, and stops the camera as soon as a photo is taken, while the page is hidden and on close.
   *Camera app* falls back to the file inputs, which stay in the DOM (the e2e run sets files on them directly). Photos
   and barcode scans share it. The e2e run uses Chromium’s fake camera (`--use-fake-device-for-media-stream`).
+- **The map screen** (`src/lib/map.ts`, `src/screens/MapScreen.tsx`, `#/map`, linked from Stats → Places) draws only
+  places with a position, from the same in-season logs as the stats; Home has no position by design and is never
+  drawn, and the screen says how many pints’ worth it leaves out (Home, no place). Areas are places chained within
+  `AREA_KM` (25 km), named by the town most of their pints were in (`townOf`, the end of the OSM address). The beer
+  compass (`src/components/Compass.tsx`, plain SVG, no map server) centres on the place with the most pints (the
+  picked person’s, when one is picked) and puts every place at its initial bearing (`bearingDeg`) and at
+  `log10(1 + km / 0.1)` of the outer ring, which is the first round distance (`RINGS_KM`) past the furthest place.
+  The rings are labelled, because the scale isn’t linear; distances in words use `distanceText`.
 - **Migrations:** `0001_init.sql` to `0004_link_typed_places.sql` are live; never edit them. Add `0005_….sql` etc.
   (change a function they define by redefining it in the new file, as 0004 does), test locally, apply it (setup
   script or connector) and record the file name in `private.schema_migrations`. Check what landed by comparing `md5(prosrc)` per function with a local load of the

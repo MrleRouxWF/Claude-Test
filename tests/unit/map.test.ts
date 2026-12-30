@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AREA_KM, distanceKm, mapData, townOf } from '../../src/lib/map';
+import { AREA_KM, bearingDeg, compassPoint, distanceKm, mapData, townOf } from '../../src/lib/map';
 import { computeStats, type StatsInput } from '../../src/lib/stats';
 import { beer, byId, log, profile, settings, venue } from './fixtures';
 
@@ -118,5 +118,24 @@ describe('areas', () => {
     expect(townOf('243 Fulwood Road, Sheffield')).toBe('Sheffield');
     expect(townOf('Briggate')).toBeNull();
     expect(townOf(null)).toBeNull();
+  });
+});
+
+describe('direction', () => {
+  it('measures the bearing clockwise from north', () => {
+    expect(bearingDeg(53.38, -1.5, 53.8, -1.5)).toBeCloseTo(0, 5); // due north
+    expect(bearingDeg(53.38, -1.5, 53.38, -1.4)).toBeCloseTo(90, 0); // east (a great circle bends a little)
+    expect(bearingDeg(53.38, -1.5, 53.0, -1.5)).toBeCloseTo(180, 5);
+    expect(bearingDeg(53.38, -1.5, 53.38, -1.6)).toBeCloseTo(270, 0);
+    // from The York to Delirium Café in Brussels: south-east
+    const b = bearingDeg(53.3808, -1.4985, 50.8486, 4.3537);
+    expect(b).toBeGreaterThan(120);
+    expect(b).toBeLessThan(135);
+  });
+
+  it('names the nearest compass point', () => {
+    expect([0, 22, 23, 90, 134, 136, 180, 225, 270, 314, 316, 337, 338, 359, -45, 405].map(compassPoint)).toEqual([
+      'N', 'N', 'NE', 'E', 'SE', 'SE', 'S', 'SW', 'W', 'NW', 'NW', 'NW', 'N', 'N', 'NW', 'NE',
+    ]);
   });
 });
