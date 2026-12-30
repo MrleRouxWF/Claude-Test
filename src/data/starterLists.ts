@@ -257,18 +257,18 @@ Hoegaarden | Hoegaarden | Witbier |
 De Halve Maan | Brugse Zot Blond | Belgian Blonde | 6.0
 Achouffe | La Chouffe | Belgian Blonde | 8.0
 Gulden Draak | Gulden Draak | Belgian Strong | 10.5
-Lindemans | Lindemans Kriek | Fruit Beer | 3.5
-Lindemans | Lindemans Framboise | Fruit Beer | 2.5
-Rodenbach | Rodenbach Grand Cru | Sour | 6.0
-Verhaeghe | Duchesse de Bourgogne | Sour | 6.2
+Lindemans | Lindemans Kriek | Fruit Lambic | 3.5
+Lindemans | Lindemans Framboise | Fruit Lambic | 2.5
+Rodenbach | Rodenbach Grand Cru | Flanders Red | 6.0
+Verhaeghe | Duchesse de Bourgogne | Flanders Red | 6.2
 Dupont | Saison Dupont | Saison | 6.5
 Jupiler | Jupiler | Lager | 5.2
 Erdinger | Erdinger Weissbier | Hefeweizen | 5.3
-Erdinger | Erdinger Dunkel | Wheat Beer | 5.3
+Erdinger | Erdinger Dunkel | Dunkelweizen | 5.3
 Paulaner | Paulaner Hefe-Weissbier | Hefeweizen | 5.5
-Paulaner | Salvator | Bock | 7.9
+Paulaner | Salvator | Doppelbock | 7.9
 Weihenstephaner | Hefeweissbier | Hefeweizen | 5.4
-Weihenstephaner | Vitus | Bock | 7.7
+Weihenstephaner | Vitus | Weizenbock | 7.7
 Franziskaner | Hefe-Weissbier | Hefeweizen | 5.0
 Augustiner | Lagerbier Hell | Helles | 5.2
 Spaten | Münchner Hell | Helles | 5.2
@@ -276,8 +276,8 @@ Bitburger | Bitburger Premium Pils | Pilsner | 4.8
 Warsteiner | Warsteiner Premium Pilsener | Pilsner | 4.8
 Krombacher | Krombacher Pils | Pilsner | 4.8
 Schlenkerla | Aecht Schlenkerla Rauchbier Märzen | Smoked Beer | 5.1
-Ayinger | Celebrator | Bock | 6.7
-Köstritzer | Köstritzer Schwarzbier | Dark Lager | 4.8
+Ayinger | Celebrator | Doppelbock | 6.7
+Köstritzer | Köstritzer Schwarzbier | Schwarzbier | 4.8
 Sierra Nevada | Pale Ale | Pale Ale | 5.6
 Lagunitas | Lagunitas IPA | IPA | 6.2
 Founders | All Day IPA | Session IPA | 4.7
@@ -331,14 +331,14 @@ Westons | Henry Westons Vintage | Cider | 8.2
 Westons | Stowford Press | Cider | 4.5
 Westons | Wyld Wood Organic | Cider | 6.0
 Strongbow | Strongbow Original | Cider |
-Strongbow | Strongbow Dark Fruit | Cider | 4.0
+Strongbow | Strongbow Dark Fruit | Fruit Cider | 4.0
 Magners | Magners Original | Cider | 4.5
 Bulmers | Bulmers Original | Cider |
-Kopparberg | Kopparberg Strawberry & Lime | Cider | 4.0
-Kopparberg | Kopparberg Mixed Fruit | Cider | 4.0
-Rekorderlig | Rekorderlig Strawberry-Lime | Cider | 4.0
-Old Mout | Old Mout Kiwi & Lime | Cider | 4.0
-Old Mout | Old Mout Berries & Cherries | Cider | 4.0
+Kopparberg | Kopparberg Strawberry & Lime | Fruit Cider | 4.0
+Kopparberg | Kopparberg Mixed Fruit | Fruit Cider | 4.0
+Rekorderlig | Rekorderlig Strawberry-Lime | Fruit Cider | 4.0
+Old Mout | Old Mout Kiwi & Lime | Fruit Cider | 4.0
+Old Mout | Old Mout Berries & Cherries | Fruit Cider | 4.0
 `,
   },
 ];

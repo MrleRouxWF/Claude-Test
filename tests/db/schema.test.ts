@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import type pg from 'pg';
-import { anon, as, createTestDb, rpc, signUp, user } from './helpers';
+import { anon, as, createTestDb, rpc, signUp, START_IN_A_MONTH, user } from './helpers';
 import { beerKey, breweryKey, normText } from '../../src/lib/normalize';
 
 let pool: pg.Pool;
@@ -290,7 +290,7 @@ describe('rules', () => {
 
     await pool.query(`update public.settings set starts_at = now() - interval '1 day'`);
     await expect(rpc(pool, user(jamie), 'update_settings', { p: { target: 5 } })).rejects.toThrow(/locked/);
-    await pool.query(`update public.settings set starts_at = '2027-01-01T00:00:00Z', target = 1000, count_cider = true`);
+    await pool.query(`${START_IN_A_MONTH}, target = 1000, count_cider = true`);
   });
 });
 

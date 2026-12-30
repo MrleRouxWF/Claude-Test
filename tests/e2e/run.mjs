@@ -462,7 +462,7 @@ await step('stats render, with a table view for each chart', async () => {
   await A.page.goto(`${site.url}/#/stats`);
   await A.page.getByRole('button', { name: 'Practice run' }).click();
   await A.page.getByRole('heading', { name: 'Different beers, practice run' }).waitFor();
-  await A.page.getByRole('heading', { name: 'Drinks by day of the week' }).waitFor();
+  await A.page.getByRole('heading', { name: 'Pints by day of the week' }).waitFor();
   const toggles = await A.page.getByRole('button', { name: 'Show table' }).count();
   assert.ok(toggles >= 8, `expected table toggles, got ${toggles}`);
   await A.page.getByRole('button', { name: 'Show table' }).nth(1).click();
@@ -569,7 +569,7 @@ await step('a pasted festival list is checked, saved and shared', async () => {
   listId = lists[0].id;
   assert.deepEqual(
     (await q(`select name, brewery, style, abv::float from public.beer_list_items order by pos`)).map((r) => `${r.brewery}/${r.name}/${r.style}/${r.abv}`),
-    ['Abbeydale/Moonshine/Pale Ale/4.3', 'The Kernel/Table Beer/Pale Ale/3', 'Samuel Smith/Yorkshire Stingo/Old Ale/8', 'Thornbridge/Jaipur/IPA/5.9', 'Northern Monk/Faith/Pale Ale/5.4'],
+    ['Abbeydale/Moonshine/Pale Ale/4.3', 'The Kernel/Table Beer/Pale Ale/3', 'Samuel Smith/Yorkshire Stingo/Old Ale/8', 'Thornbridge/Jaipur/IPA/5.9', 'Northern Monk/Faith/Hazy Pale Ale/5.4'],
   );
 });
 

@@ -89,6 +89,47 @@ describe('reading ABV and style', () => {
     ['Westmalle Tripel', 'Tripel'],
     ['Erdinger Weissbier', 'Hefeweizen'],
     ['Hop Garden Blonde Ale', 'Blonde'],
+    // the new styles, each before the broader one it would otherwise land in
+    ['Mosaic Hazy DIPA', 'Hazy Double IPA'],
+    ['Double Hazy IPA', 'Hazy Double IPA'],
+    ['Imperial New England IPA', 'Hazy Double IPA'],
+    ['Pliny the Younger Triple IPA', 'Triple IPA'],
+    ['Wild Card Black IPA', 'Black IPA'],
+    ['Cascadian Dark Ale', 'Black IPA'],
+    ['Hop Back Red IPA', 'Red IPA'],
+    ['Pacific Cold IPA', 'Cold IPA'],
+    ['Proper Job English IPA', 'English IPA'],
+    ['Wheat IPA', 'White IPA'],
+    ['Houblon Belgian IPA', 'Belgian IPA'],
+    ['Brut IPA', 'Brut IPA'],
+    ['Mango Milkshake IPA', 'Milkshake IPA'],
+    ['Passion Fruit Sour IPA', 'Sour IPA'],
+    ['Faith Hazy Pale Ale', 'Hazy Pale Ale'],
+    ['Hazy Pale Lager', 'Lager'],
+    ['Session XPA', 'Extra Pale Ale'],
+    ['De Koninck Belgian Pale Ale', 'Belgian Pale Ale'],
+    ['Dry Hopped India Pale Lager', 'India Pale Lager'],
+    ['Früh Kölsch', 'Kölsch'],
+    ['Kellerbier', 'Kellerbier'],
+    ['Vienna Lager', 'Vienna Lager'],
+    ['Oktoberfest Festbier', 'Festbier'],
+    ['Oktoberfest Märzen', 'Märzen'],
+    ['Munich Dunkel', 'Dunkel'],
+    ['Köstritzer Schwarzbier', 'Schwarzbier'],
+    ['Salvator Doppelbock', 'Doppelbock'],
+    ['Aventinus Weizen-Doppelbock', 'Weizenbock'],
+    ['Franziskaner Weissbier Dunkel', 'Dunkelweizen'],
+    ['Espresso Stout', 'Coffee Stout'],
+    ['Barrel-Aged Imperial Stout', 'Barrel-Aged Stout'],
+    ['Imperial Pastry Stout', 'Pastry Stout'],
+    ['Baltic Porter', 'Baltic Porter'],
+    ['Oude Kriek', 'Fruit Lambic'],
+    ['Rodenbach Flanders Red Ale', 'Flanders Red'],
+    ['Liefmans Oud Bruin', 'Oud Bruin'],
+    ['Raspberry Fruited Sour', 'Fruited Sour'],
+    ['Bière de Garde', 'Bière de Garde'],
+    ['Scottish Export', 'Scottish Ale'],
+    ['Strawberry & Lime Fruit Cider', 'Fruit Cider'],
     ['Leffe Blonde', null], // a name that only says “blonde” leaves it to the categories
     ['Old Peculier', null],
     ['Sourdough', null], // “sour” only as a whole word
@@ -108,6 +149,11 @@ describe('reading ABV and style', () => {
 
   it('only guesses styles the app offers', () => {
     for (const style of GUESSABLE_STYLES) expect(ALL_STYLES).toContain(style);
+  });
+
+  it('reads each style’s own name as that style, so no broader rule comes first', () => {
+    // “Blonde” on its own is left to the categories (see above)
+    for (const style of GUESSABLE_STYLES.filter((s) => s !== 'Blonde')) expect(guessStyle(style)).toBe(style);
   });
 });
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { pints, pintsText } from '../../src/lib/format';
 import { computeStats, currentSeason, inSeason, previewLog, ruleCheck, type StatsInput } from '../../src/lib/stats';
 import { beer, byId, log, profile, settings, venue } from './fixtures';
 
@@ -96,7 +97,7 @@ describe('unique beers and first finds', () => {
     // the no-photo log is a drink but not a unique; the deleted one is nothing
     expect(person(A)).toMatchObject({ drinks: 1, uniques: 0, firstFinds: 0 });
   });
-  it('ranks the leaderboard by finds, then uniques, then drinks', () => {
+  it('ranks the leaderboard by finds, then uniques, then pints’ worth', () => {
     expect(st.people.map((p) => p.profile.display_name)).toEqual(['Jamie', 'Sam', 'Alex']);
   });
   it('makes finds add up to the group total', () => {
@@ -213,7 +214,7 @@ describe('breakdowns', () => {
       log(S, table.id, '2027-01-09T20:30:00Z', { venue_id: crown.id }),
     ];
     const st = computeStats(input(logs, { venues: byId([crown]) }));
-    expect(st.venues[0]).toMatchObject({ drinks: 3, uniques: 2, days: 2 });
+    expect(st.venues[0]).toMatchObject({ drinks: 3, pints: 3, uniques: 2, days: 2 });
   });
 });
 
@@ -231,7 +232,7 @@ describe('previewLog (the banner while logging)', () => {
     expect(preview(punk.id, S)).toMatchObject({ kind: 'personal' });
   });
   it('calls a beer you have had a repeat', () => {
-    expect(preview(punk.id, J)).toMatchObject({ kind: 'repeat' });
+    expect(preview(punk.id, J)).toMatchObject({ kind: 'repeat', text: 'A repeat: adds to your pints’ worth' });
     expect(preview(punk.id, J, 'no_photo')).toMatchObject({ kind: 'repeat' });
   });
   it('warns when a log that would count breaks a rule', () => {
@@ -240,5 +241,90 @@ describe('previewLog (the banner while logging)', () => {
   });
   it('labels practice finds as practice', () => {
     expect(previewLog({ stats: st, beerId: table.id, userId: S, reason: null, season: 'practice' })).toMatchObject({ kind: 'practice' });
+  });
+});
+
+describe('pints’ worth', () => {
+  const crown = venue('v-crown', 'The Crown');
+  const fox = venue('v-fox', 'The Fox');
+  // Friday 8 Jan: Jamie has four thirds of Table Beer at the Crown, then a pint of stout (5 drinks, 2.3 pints).
+  // Saturday 9 Jan: Sam has three pints of Punk at the Fox (3 drinks, 3 pints).
+  const logs = [
+    log(S, stout.id, '2027-01-04T19:00:00Z', { volume_ml: 284, venue_id: crown.id }), // Monday, a half
+    log(J, table.id, '2027-01-08T19:00:00Z', { volume_ml: 189, venue_id: crown.id }),
+    log(J, table.id, '2027-01-08T19:45:00Z', { volume_ml: 189, venue_id: crown.id }),
+    log(J, table.id, '2027-01-08T20:30:00Z', { volume_ml: 189, venue_id: crown.id }),
+    log(J, table.id, '2027-01-08T21:15:00Z', { volume_ml: 189, venue_id: crown.id }),
+    log(J, stout.id, '2027-01-08T23:30:00Z'),
+    log(S, punk.id, '2027-01-09T20:00:00Z', { venue_id: fox.id }),
+    log(S, punk.id, '2027-01-09T21:00:00Z', { venue_id: fox.id }),
+    log(S, punk.id, '2027-01-09T22:00:00Z', { venue_id: fox.id }),
+    log(J, cider.id, '2027-01-10T18:00:00Z', { volume_ml: 284 }), // Sunday, a half
+  ];
+  const st = computeStats(input(logs, { venues: byId([crown, fox]) }));
+  const person = (id: string) => st.people.find((p) => p.profile.id === id)!;
+  const fact = (label: string) => st.facts.find((f) => f.label === label);
+
+  it('adds up what each person drank, a third as a third', () => {
+    expect(person(J).drinks).toBe(6);
+    expect(person(J).pints).toBeCloseTo(1608 / 568, 9);
+    expect(person(S)).toMatchObject({ drinks: 4, pints: 3.5 });
+  });
+  it('breaks a leaderboard tie on pints’ worth, not on the number of drinks', () => {
+    // one find and one beer each: Jamie had three thirds, Sam one pint
+    const tie = computeStats(
+      input([
+        log(J, punk.id, '2027-01-02T20:00:00Z', { volume_ml: 189 }),
+        log(J, punk.id, '2027-01-02T21:00:00Z', { volume_ml: 189 }),
+        log(J, punk.id, '2027-01-02T22:00:00Z', { volume_ml: 189 }),
+        log(S, table.id, '2027-01-02T20:00:00Z'),
+      ]),
+    );
+    expect(tie.people.slice(0, 2).map((p) => p.profile.display_name)).toEqual(['Sam', 'Jamie']);
+  });
+  it('charts pints by beer day, hour and day of the year', () => {
+    expect(st.dow[4][J]).toBeCloseTo(1324 / 568, 9); // Friday night, the pint at 23:30 included
+    expect(st.dow[5][S]).toBe(3);
+    expect(st.dow[0][S]).toBe(0.5);
+    expect(st.hours[20][S]).toBe(1);
+    expect(st.hours[19][J]).toBeCloseTo((2 * 189) / 568, 9); // 19:00 and 19:45
+    expect(st.dowHour[5][20]).toBe(1);
+    expect(st.calendar.get('2027-01-09')).toBe(3);
+    expect(st.calendar.get('2027-01-10')).toBe(0.5);
+  });
+  it('ranks places by pints’ worth', () => {
+    expect(st.venues.map((v) => [v.venue.name, v.drinks])).toEqual([
+      ['The Fox', 3],
+      ['The Crown', 5],
+    ]);
+    expect(st.venues[1].pints).toBeCloseTo(1040 / 568, 9);
+  });
+  it('adds pints to breweries, ranked by different beers first', () => {
+    expect(st.breweries.map((b) => b.brewery)).toEqual(['The Kernel', 'BrewDog', 'Westons']);
+    expect(st.breweries[0]).toMatchObject({ uniques: 2, drinks: 6 });
+    expect(st.breweries[0].pints).toBeCloseTo(1608 / 568, 9);
+    expect(st.breweries[1]).toMatchObject({ drinks: 3, pints: 3 });
+  });
+  it('measures the fun facts in pints', () => {
+    expect(fact('Biggest session')).toEqual({ label: 'Biggest session', value: '3 pints', detail: 'Sam, Sat 9 Jan' });
+    expect(fact('Most drunk beer')).toMatchObject({ value: 'Punk IPA', detail: '3 pints' }); // not the four thirds
+    expect(fact('Second home')).toMatchObject({ value: 'The Fox', detail: '3 pints' });
+    expect(fact('Fri–Sun share')).toMatchObject({ value: '92%', detail: 'of all pints' }); // 9 of 10 drinks, but 92% of the beer
+  });
+  it('leaves out a biggest session of a pint or less', () => {
+    const halves = computeStats(input([log(J, punk.id, '2027-01-02T20:00:00Z', { volume_ml: 284 }), log(J, table.id, '2027-01-02T21:00:00Z', { volume_ml: 284 })]));
+    expect(halves.facts.find((f) => f.label === 'Biggest session')).toBeUndefined();
+  });
+  it('writes pints to one decimal place below 100, without a trailing .0', () => {
+    expect(pints(0)).toBe('0');
+    expect(pints(189 / 568)).toBe('0.3');
+    expect(pints(1)).toBe('1');
+    expect(pints(1323 / 568)).toBe('2.3');
+    expect(pints(99.94)).toBe('99.9');
+    expect(pints(99.96)).toBe('100');
+    expect(pints(1234.4)).toBe('1,234');
+    expect(pintsText(1)).toBe('1 pint');
+    expect(pintsText(0.5)).toBe('0.5 pints');
+    expect(pintsText(1608 / 568)).toBe('2.8 pints');
   });
 });

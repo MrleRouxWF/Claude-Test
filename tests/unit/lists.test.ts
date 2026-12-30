@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { csvRow, listToText, looseBreweryKey, matchItems, MAX_ITEMS, MAX_TEXT, parseList, styleFromName, styleWords, tidyCase } from '../../src/lib/lists';
+import { csvRow, listToText, looseBreweryKey, matchItems, MAX_ITEMS, MAX_TEXT, parseList, STYLE_WORDS, styleFromName, styleWords, tidyCase } from '../../src/lib/lists';
+import { ALL_STYLES } from '../../src/lib/styles';
 import { beerKey } from '../../src/lib/normalize';
 import type { Beer, ListItem } from '../../src/lib/types';
 
@@ -21,7 +22,7 @@ Kirkstall | Dissolution Extra IPA | 6.0% | IPA`;
       'Abbeydale / Moonshine / Pale Ale / 4.3',
       'Thornbridge / Jaipur / IPA / 5.9',
       'Timothy Taylor / Landlord / Best Bitter / 4.3',
-      'Northern Monk / Faith / Pale Ale / 5.4',
+      'Northern Monk / Faith / Hazy Pale Ale / 5.4',
       'Kirkstall / Dissolution Extra IPA / IPA / 6',
     ]);
     expect(r.headings).toEqual(['CASK BAR', 'KEG BAR']);
@@ -164,11 +165,56 @@ describe('styles in lists', () => {
     expect(styleWords('Moonshine')).toBeNull();
   });
 
+  it('knows the IPA family’s shorthand', () => {
+    expect(styleWords('Hazy Pale')).toBe('Hazy Pale Ale');
+    expect(styleWords('XPA')).toBe('Extra Pale Ale');
+    expect(styleWords('DIPA')).toBe('Double IPA');
+    expect(styleWords('Hazy DIPA')).toBe('Hazy Double IPA');
+    expect(styleWords('TIPA')).toBe('Triple IPA');
+    expect(styleWords('Triple IPA')).toBe('Triple IPA');
+    expect(styleWords('Black IPA')).toBe('Black IPA');
+    expect(styleWords('Cascadian Dark Ale')).toBe('Black IPA');
+    expect(styleWords('CDA')).toBe('Black IPA');
+    expect(styleWords('Red IPA')).toBe('Red IPA');
+    expect(styleWords('English IPA')).toBe('English IPA');
+    expect(styleWords('Wheat IPA')).toBe('White IPA');
+    expect(styleWords('Lactose IPA')).toBe('Milkshake IPA');
+    expect(styleWords('IPL')).toBe('India Pale Lager');
+  });
+
+  it('knows the new lagers, stouts, sours and ciders', () => {
+    expect(styleWords('Kolsch')).toBe('Kölsch');
+    expect(styleWords('Koelsch')).toBe('Kölsch');
+    expect(styleWords('Kellerbier')).toBe('Kellerbier');
+    expect(styleWords('Festbier')).toBe('Festbier');
+    expect(styleWords('Dunkel')).toBe('Dunkel');
+    expect(styleWords('Black Lager')).toBe('Schwarzbier');
+    expect(styleWords('Doppelbock')).toBe('Doppelbock');
+    expect(styleWords('Dunkelweizen')).toBe('Dunkelweizen');
+    expect(styleWords('Baltic Porter')).toBe('Baltic Porter');
+    expect(styleWords('BA Imperial Stout')).toBe('Barrel-Aged Stout');
+    expect(styleWords('Barrel Aged Stout')).toBe('Barrel-Aged Stout');
+    expect(styleWords('Kriek')).toBe('Fruit Lambic');
+    expect(styleWords('Fruit Sour')).toBe('Fruited Sour');
+    expect(styleWords('Flanders Red Ale')).toBe('Flanders Red');
+    expect(styleWords('Biere de Garde')).toBe('Bière de Garde');
+    expect(styleWords('Flavoured Cider')).toBe('Fruit Cider');
+  });
+
+  it('reads every style’s own name as that style, and only gives styles the app offers', () => {
+    for (const style of ALL_STYLES) expect(styleWords(style)).toBe(style);
+    for (const style of Object.values(STYLE_WORDS)) expect(ALL_STYLES).toContain(style);
+  });
+
   it('guesses from the name only when it’s clear', () => {
     expect(styleFromName('Jaipur IPA')).toBe('IPA');
-    expect(styleFromName('Espresso Stout')).toBe('Stout');
+    expect(styleFromName('Espresso Stout')).toBe('Coffee Stout');
     expect(styleFromName('Session IPA')).toBe('Session IPA');
     expect(styleFromName('Red Kite Rye IPA')).toBe('Rye IPA');
+    expect(styleFromName('Wild Card Black IPA')).toBe('Black IPA');
+    expect(styleFromName('Mosaic Hazy Double IPA')).toBe('Hazy Double IPA'); // the longest ending wins
+    expect(styleFromName('Pacific Cold IPA')).toBe('Cold IPA');
+    expect(styleFromName('Oktoberfest Festbier')).toBe('Festbier');
     expect(styleFromName('Pale Rider')).toBeNull();
     expect(styleFromName('Ruby Red')).toBeNull();
   });

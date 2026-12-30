@@ -37,7 +37,9 @@ npm run e2e -- --shots                # also seeds a month of data, screenshots 
 npm run fake-backend                  # stand-in Supabase on :54321 for `npm run dev`; invite code pint-of-best
 ```
 
-Run all four checks before pushing. Look at the `--shots` screenshots after visual changes.
+Run all four checks before pushing. Look at the `--shots` screenshots after visual changes. Test databases (and the fake
+backend) start the challenge 30 days after today, not on the migration’s 1 January 2027, so the practice-run paths are
+tested whatever the date.
 
 ## Invariants (break these and the counts go wrong)
 
@@ -64,7 +66,15 @@ Run all four checks before pushing. Look at the `--shots` screenshots after visu
   rules do. Settings lock at `starts_at` (enforced in `update_settings`).
 - **Stats are pure functions** of synced data + pending logs, in `settings.timezone` (Europe/London). A beer day runs
   04:00–04:00 local time (`beerDayKey`, correct on clock-change nights). The leaderboard ranks by first finds, which
-  sum to the group total.
+  sum to the group total, then different beers, then pints’ worth. Drinking is shown in **pints’ worth** (volume ÷
+  `PINT_ML`, 568 ml; `pints()`/`pintsText()` in `format.ts`) everywhere: tiles, charts, places, breweries, fun facts.
+  The number of logs is still kept (`drinks`) but not shown.
+- **Styles** (`src/lib/styles.ts`, 86 in nine families) are free text in the database (≤ 40 characters), so adding
+  one needs no migration. A new style needs words in `STYLE_WORDS` (`lists.ts`) and a rule in `STYLE_RULES` (`off.ts`)
+  placed before any broader rule that would catch it; tests check that every style’s own name maps to itself. Keep
+  the nine families (the charts use them); cider is anything in the cider family (`isCider`). A phone on an older
+  version shows a style it doesn’t know as no style in the form (the value is kept) and charts it under Strong &
+  specialty until it reloads.
 - **Pub auto-pick only when confident** (`rankCandidates`): within reach, and a clear margin over the runner-up, or
   you’re still where your last log was. Never override a place the user chose. Only for a beer from the last 4 hours
   (`beerIsRecent`): setting the time further back clears an automatic pick, and the sheet asks “Where were you?”.

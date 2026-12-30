@@ -26,7 +26,8 @@ It is a web app you add to your home screen (a PWA): no app store, nothing to pa
   say) is listed once, under the group’s name for it, when the map finds it, and the first time it’s picked there it
   is linked to the map, so the same pub never ends up in the list twice. On Android the camera opens inside the app
   (Android can close the app while its own camera app is open, and the photo is lost); *Camera app* switches to the
-  phone’s camera app anyway.
+  phone’s camera app anyway. A new beer’s style comes from a list of 86 in nine families, twenty of them pale
+  ales and IPAs (hazy, West Coast, cold, black, double, triple and more); the stats chart the families.
 - **Finding a beer you haven’t had.** Tap the barcode button and photograph the barcode on a can or bottle, or
   type a name and tap *Search Open Food Facts*: the beer’s name, brewery, style and ABV are filled in from
   [Open Food Facts](https://world.openfoodfacts.org), the free food and drink database, for you to check before
@@ -36,10 +37,10 @@ It is a web app you add to your home screen (a PWA): no app store, nothing to pa
   offline too.
 - **The count.** The headline is the group’s number of different beers against the target, with a pace line, how many
   you need a day and a projection.
-- **Leaderboard.** Ranked by *finds* (beers you brought to the group first), then different beers, then drinks.
-- **Stats.** New beers each week, drinks by day of the week and time of day, a heatmap, a calendar, best, worst and
+- **Leaderboard.** Ranked by *finds* (beers you brought to the group first), then different beers, then pints’ worth.
+- **Stats.** New beers each week, pints by day of the week and time of day, a heatmap, a calendar, best, worst and
   most divisive beers, ratings, styles, strength, places, breweries, fun facts and money spent. Every chart has a
-  table view.
+  table view. Drinking is measured in *pints’ worth*, so a third counts as 0.3 of a pint and a 440 can as 0.8.
 - **Practice run.** Anything logged before the start date is a practice run, kept apart from the real count.
 - **Beer lists.** Paste in a festival programme, a pub’s tap list or a bottle shop’s shelf and see at a glance which
   beers are new to the group. Tap one to log it. Lists are shared with the group and work with no signal. The app also
@@ -66,7 +67,7 @@ It is a web app you add to your home screen (a PWA): no app store, nothing to pa
   | People in the group | 3 |
 
   Anyone can change them in **Me → Rules** until the start date. Then they lock, so nobody moves the goalposts
-  mid-year. A log that breaks a rule is still saved and counts as a drink, just not toward the total.
+  mid-year. A log that breaks a rule is still saved and adds to your pints’ worth, just not toward the total.
 - **A day runs from 4am to 4am, London time.** A pint at half past midnight belongs to the night before.
 - **The challenge runs from 1 January 2027 to 31 December 2027** by default (Me → Rules).
 

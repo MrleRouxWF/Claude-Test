@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { BarList, ChartCard, Columns, type ColumnDatum } from '../components/charts';
 import { Avatar, Empty, Topbar } from '../components/common';
 import { LogCard } from '../components/LogCard';
-import { dec1, int } from '../lib/format';
+import { dec1, int, pints } from '../lib/format';
 import { useNow, useStats } from '../lib/hooks';
 import { back } from '../lib/router';
 
@@ -40,7 +40,7 @@ export function PersonScreen({ id }: { id: string }) {
             <div className="tiles" style={{ marginTop: 0 }}>
               <Tile label="Finds" value={int(person.firstFinds)} />
               <Tile label="Different" value={int(person.uniques)} />
-              <Tile label="Drinks" value={int(person.drinks)} />
+              <Tile label="Pints’ worth" value={pints(person.pints)} />
               <Tile label="Only them" value={int(person.exclusives)} />
               <Tile label="Avg rating" value={person.avgRating == null ? '–' : dec1(person.avgRating)} />
               <Tile label="Best streak" value={int(person.bestStreak)} sub="days with something new" />
