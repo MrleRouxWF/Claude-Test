@@ -3,12 +3,13 @@ import { readBarcode } from '../lib/barcode';
 import { inAppCamera } from '../lib/camera';
 import { beerLine } from '../lib/format';
 import { breweryNames, checkDuplicates, searchBeers } from '../lib/fuzzy';
+import { styleFromName } from '../lib/lists';
 import { beerKey } from '../lib/normalize';
 import { lookupBarcode, OffError, rememberBarcode, searchOff, type FoundBeer } from '../lib/off';
 import { parseAbv } from '../lib/parse';
 import { isStarter } from '../lib/starter';
 import type { Stats } from '../lib/stats';
-import { ALL_STYLES, STYLE_FAMILIES } from '../lib/styles';
+import { ALL_STYLES, STYLE_FAMILIES, styleLabel } from '../lib/styles';
 import type { Beer, BeerList, ListItem } from '../lib/types';
 import { uuid } from '../lib/uuid';
 import { CameraView } from './CameraView';
@@ -423,7 +424,7 @@ export function StyleSelect({ value, onChange }: { value: string; onChange: (v: 
         <optgroup key={f.family} label={f.family}>
           {f.styles.map((s) => (
             <option key={s} value={s}>
-              {s}
+              {styleLabel(s)}
             </option>
           ))}
         </optgroup>
@@ -445,7 +446,9 @@ function AddBeer({
 }) {
   const [name, setName] = useState(initial.name.trim());
   const [brewery, setBrewery] = useState(initial.brewery ?? '');
-  const [style, setStyle] = useState(initial.style ?? '');
+  const [chosenStyle, setChosenStyle] = useState<string | null>(initial.style ?? null);
+  // Until a style is picked, the name's own (“Double Chocolate Stout”) fills it in.
+  const style = chosenStyle ?? styleFromName(name) ?? '';
   const [abvText, setAbvText] = useState(initial.abv == null ? '' : String(initial.abv));
   const breweries = useMemo(() => breweryNames(beers), [beers]);
   const dup = useMemo(
@@ -497,7 +500,7 @@ function AddBeer({
       </label>
       <div className="row">
         <div className="grow">
-          <StyleSelect value={style} onChange={setStyle} />
+          <StyleSelect value={style} onChange={setChosenStyle} />
         </div>
         <input
           className="input"

@@ -303,7 +303,11 @@ await step('a wrong invite code is refused before an account is made', async () 
 await step('log a new beer with a photo; the pub is found from GPS', async () => {
   await openLog(A.page);
   await photo(A.page, 35);
-  await addNewBeer(A.page, { name: 'Table Beer', brewery: 'The Kernel', style: 'Pale Ale', abv: 3.0 });
+  await addNewBeer(A.page, { name: 'Table Beer', brewery: 'The Kernel', abv: 3.0 });
+  // the name gives its style away, and the style list shows other names
+  const styleSelect = A.page.getByLabel('Style');
+  assert.equal(await styleSelect.inputValue(), 'Table Beer');
+  assert.equal((await styleSelect.locator('option[value="Hazy IPA"]').textContent()).trim(), 'Hazy IPA (NEIPA)');
   await A.page.getByRole('button', { name: 'Use this beer' }).click();
   await A.page.getByText('New for the group: practice #1').waitFor();
   await pickRating(A.page, 8);
@@ -312,9 +316,9 @@ await step('log a new beer with a photo; the pub is found from GPS', async () =>
   await A.page.getByRole('button', { name: 'Save', exact: true }).click();
   await expectToast(A.page, /Practice beer #1 logged/);
   await eventually(
-    `select b.name, b.brewery, b.abv::float, v.name venue, v.osm_id, l.rating, l.volume_ml, l.photo_path is not null has_photo, l.lat is not null has_pos
+    `select b.name, b.brewery, b.style, b.abv::float, v.name venue, v.osm_id, l.rating, l.volume_ml, l.photo_path is not null has_photo, l.lat is not null has_pos
      from public.logs l join public.beers b on b.id = l.beer_id left join public.venues v on v.id = l.venue_id`,
-    [{ name: 'Table Beer', brewery: 'The Kernel', abv: 3, venue: 'The Crown', osm_id: '1001', rating: 8, volume_ml: 568, has_photo: true, has_pos: true }],
+    [{ name: 'Table Beer', brewery: 'The Kernel', style: 'Table Beer', abv: 3, venue: 'The Crown', osm_id: '1001', rating: 8, volume_ml: 568, has_photo: true, has_pos: true }],
   );
   assert.equal(fake.stats.uploads, 2, 'photo + thumbnail uploaded');
 });

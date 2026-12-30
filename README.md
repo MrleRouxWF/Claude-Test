@@ -26,8 +26,11 @@ It is a web app you add to your home screen (a PWA): no app store, nothing to pa
   say) is listed once, under the group’s name for it, when the map finds it, and the first time it’s picked there it
   is linked to the map, so the same pub never ends up in the list twice. On Android the camera opens inside the app
   (Android can close the app while its own camera app is open, and the photo is lost); *Camera app* switches to the
-  phone’s camera app anyway. A new beer’s style comes from a list of 86 in nine families, twenty of them pale
-  ales and IPAs (hazy, West Coast, cold, black, double, triple and more); the stats chart the families.
+  phone’s camera app anyway. A new beer’s style comes from a list of 108 in nine families: 24 pale ales and IPAs
+  (hazy, oat cream, fruited, West Coast, cold, black, double, triple and more), 17 stouts and porters (Irish,
+  chocolate, white, flavoured, pastry, imperial…) and plenty of lagers, sours and Belgian beers. Other names are
+  shown beside a style (“Hazy IPA (NEIPA)”), and a beer whose name gives its style away (“Double Chocolate
+  Stout”) gets it filled in until you pick another. The stats chart the families.
 - **Finding a beer you haven’t had.** Tap the barcode button and photograph the barcode on a can or bottle, or
   type a name and tap *Search Open Food Facts*: the beer’s name, brewery, style and ABV are filled in from
   [Open Food Facts](https://world.openfoodfacts.org), the free food and drink database, for you to check before

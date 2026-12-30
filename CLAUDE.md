@@ -69,9 +69,11 @@ tested whatever the date.
   sum to the group total, then different beers, then pints’ worth. Drinking is shown in **pints’ worth** (volume ÷
   `PINT_ML`, 568 ml; `pints()`/`pintsText()` in `format.ts`) everywhere: tiles, charts, places, breweries, fun facts.
   The number of logs is still kept (`drinks`) but not shown.
-- **Styles** (`src/lib/styles.ts`, 86 in nine families) are free text in the database (≤ 40 characters), so adding
+- **Styles** (`src/lib/styles.ts`, 108 in nine families) are free text in the database (≤ 40 characters), so adding
   one needs no migration. A new style needs words in `STYLE_WORDS` (`lists.ts`) and a rule in `STYLE_RULES` (`off.ts`)
-  placed before any broader rule that would catch it; tests check that every style’s own name maps to itself. Keep
+  placed before any broader rule that would catch it; tests check that every style’s own name maps to itself. Another
+  name for the same style (NEIPA for Hazy IPA) is an entry in `STYLE_AKA`, shown in the list, never a second style;
+  a sub-type that drinkers tell apart (Oat Cream IPA, Chocolate Stout) is a style of its own. Keep
   the nine families (the charts use them); cider is anything in the cider family (`isCider`). A phone on an older
   version shows a style it doesn’t know as no style in the form (the value is kept) and charts it under Strong &
   specialty until it reloads.
