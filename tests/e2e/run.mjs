@@ -15,6 +15,7 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { deflateSync } from 'node:zlib';
 import { prepareZXingModule, writeBarcode } from 'zxing-wasm/writer';
 import { startFakeSupabase } from '../fake-supabase/server.mjs';
 import { serveDist } from './serve.mjs';
@@ -121,6 +122,61 @@ const site = await serveDist({ dir: join(root, 'dist'), port: 4174, config: { su
 const browser = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
 const phone = devices['Pixel 7'];
 
+// Stand-in map tiles (this container can't reach OpenStreetMap's): pale land, a faint
+// grid and a road or two, so the street map's bubbles have something under them.
+const CRC = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+const crc32 = (buf) => {
+  let c = 0xffffffff;
+  for (const b of buf) c = CRC[(c ^ b) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+};
+function png(w, h, rgbAt) {
+  const raw = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) raw.set(rgbAt(x, y), y * (w * 3 + 1) + 1 + x * 3);
+  }
+  const chunk = (type, data) => {
+    const td = Buffer.concat([Buffer.from(type), data]);
+    const out = Buffer.alloc(td.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    td.copy(out, 4);
+    out.writeUInt32BE(crc32(td), td.length + 4);
+    return out;
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 2; // RGB
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+const tiles = new Map();
+function standInTile(z, x, y) {
+  const key = `${z}/${x}/${y}`;
+  if (!tiles.has(key)) {
+    const seed = (x * 73856093) ^ (y * 19349663) ^ (z * 83492791);
+    const roadY = 40 + (Math.abs(seed) % 170);
+    const roadX = 30 + (Math.abs(seed >> 8) % 190);
+    tiles.set(
+      key,
+      png(256, 256, (px, py) =>
+        Math.abs(py - roadY) < 4 || Math.abs(px - roadX) < 3 ? [255, 255, 255] : px % 64 === 0 || py % 64 === 0 ? [228, 224, 216] : [242, 239, 233],
+      ),
+    );
+  }
+  return tiles.get(key);
+}
+const tileReferers = [];
+async function tileRoute(route) {
+  tileReferers.push(route.request().headers().referer ?? '');
+  const [z, x, y] = route.request().url().match(/(\d+)\/(\d+)\/(\d+)\.png/).slice(1).map(Number);
+  await route.fulfill({ status: 200, contentType: 'image/png', body: standInTile(z, x, y) });
+}
+
 async function newPhone() {
   const context = await browser.newContext({
     ...phone,
@@ -134,6 +190,7 @@ async function newPhone() {
   await context.route(/overpass/, (route) => route.fulfill(json(OSM)));
   await context.route(/photon/, (route) => route.fulfill(json(PHOTON)));
   await context.route(/openfoodfacts\.org/, openFoodFacts);
+  await context.route(/tile\.openstreetmap\.org/, tileRoute);
   const page = await context.newPage();
   page.on('pageerror', (e) => console.log('    [page error]', e.message));
   page.on('console', (m) => m.type() === 'error' && !/Failed to load resource|ERR_INTERNET_DISCONNECTED|net::ERR/.test(m.text()) && console.log('    [console]', m.text()));
@@ -484,6 +541,59 @@ await step('the map lists the places with a position, for everyone or one person
   assert.equal(await card.locator('table.data th', { hasText: 'Most pints' }).count(), 0);
   await A.page.getByRole('group', { name: 'Whose pints' }).getByRole('button', { name: 'Everyone' }).click();
   await card.getByRole('button', { name: 'Show chart' }).click();
+});
+
+await step('the street map: OpenStreetMap credited and told which site asks, bubbles with numbers, a heat map', async () => {
+  const map = A.page.locator('.street-map.leaflet-container');
+  await map.waitFor();
+  await map.locator('.beer-pin').first().waitFor();
+  await A.page.waitForFunction(() => [...document.querySelectorAll('.street-map img.leaflet-tile')].some((t) => t.complete && t.naturalWidth > 0));
+  await map.locator('.leaflet-control-attribution', { hasText: 'OpenStreetMap' }).waitFor();
+  // the site sends no referrer anywhere else, but OpenStreetMap needs one: the site's address, never the page
+  const origin = `${new URL(site.url).origin}/`;
+  assert.ok(tileReferers.length > 0 && tileReferers.every((r) => r === origin), JSON.stringify([...new Set(tileReferers)]));
+  const fills = await map.locator('.beer-pin').evaluateAll((els) => els.map((e) => e.style.fill));
+  assert.ok(fills.every((f) => /^var\(--(series-\d|group)\)$/.test(f)), JSON.stringify(fills));
+  await map.locator('.beer-pin').first().click();
+  const pop = A.page.locator('.map-pop', { hasText: 'Open the place' });
+  await pop.waitFor();
+  assert.match(await pop.innerText(), /pints?\n|pints?$/m);
+  // where the biggest place is on the map (drawn first), to tap its spot on the heat map
+  const [mapBox, pinBox] = [await map.boundingBox(), await map.locator('.beer-pin').first().boundingBox()];
+  const spot = { x: pinBox.x + pinBox.width / 2 - mapBox.x, y: pinBox.y + pinBox.height / 2 - mapBox.y };
+  const heat = A.page.getByRole('group', { name: 'Show the pints as' });
+  await heat.getByRole('button', { name: 'Heat' }).click();
+  await map.locator('canvas.map-heat').waitFor();
+  await A.page.waitForFunction(() => !document.querySelector('.map-pop')); // the bubble's popup has faded out
+  assert.equal(await map.locator('.beer-pin').count(), 0);
+  await A.page.getByText('Fewer pints').waitFor();
+  await map.click({ position: spot });
+  await A.page.locator('.map-pop', { hasText: 'Open the place' }).waitFor();
+  await heat.getByRole('button', { name: 'Bubbles' }).click();
+  await map.locator('.beer-pin').first().waitFor();
+  assert.equal(await map.locator('canvas.map-heat').count(), 0);
+  // zoomed out, each area is one bubble; tapping one zooms back in to its places
+  const places = await map.locator('.beer-pin').count();
+  const zoomedOut = A.page.getByText('zoomed out, a bubble is a whole area');
+  for (let i = 0; i < 12 && !(await zoomedOut.isVisible()); i++) {
+    await map.locator('.leaflet-control-zoom-out').click();
+    await A.page.waitForTimeout(350);
+  }
+  const areas = await map.locator('.beer-pin').count();
+  assert.ok(areas >= 1 && areas <= places, `${areas} of ${places}`);
+  await map.locator('.beer-pin').first().click();
+  assert.match(await A.page.locator('.map-pop').innerText(), /\d+\splaces?\n/);
+  await A.page.locator('.map-pop').getByRole('button', { name: 'Zoom in' }).click();
+  await zoomedOut.waitFor({ state: 'detached' });
+  await A.page.waitForFunction((n) => document.querySelectorAll('.street-map .beer-pin').length === n, places);
+  // with no signal the tiles fail, and it says so; the places stay
+  await A.context.unroute(/tile\.openstreetmap\.org/);
+  await A.context.route(/tile\.openstreetmap\.org/, (route) => route.abort('internetdisconnected'));
+  await A.page.reload();
+  await A.page.getByText('The street map didn’t load (no signal?). The places are still shown.').waitFor();
+  assert.ok((await map.locator('.beer-pin').count()) > 0);
+  await A.context.unroute(/tile\.openstreetmap\.org/);
+  await A.context.route(/tile\.openstreetmap\.org/, tileRoute);
 });
 
 await step('a member can only edit their own logs', async () => {
@@ -1236,8 +1346,16 @@ async function screenshots() {
     await A.page.screenshot({ path: join(out, `stats-${name}.png`), fullPage: true });
     await A.page.goto(`${site.url}/#/map`);
     await A.page.getByRole('heading', { name: 'Where the pints were' }).waitFor();
+    await A.page.waitForFunction(() => [...document.querySelectorAll('.street-map img.leaflet-tile')].filter((t) => t.complete && t.naturalWidth > 0).length >= 4);
     await A.page.waitForTimeout(600);
-    await A.page.screenshot({ path: join(out, `map-${name}.png`), fullPage: true });
+    await A.page.screenshot({ path: join(out, `map-${name}.png`), fullPage: true, style: WHOLE });
+    await A.page.getByRole('group', { name: 'Show the pints as' }).getByRole('button', { name: 'Heat' }).click();
+    await A.page.waitForTimeout(400);
+    await A.page.screenshot({ path: join(out, `map-heat-${name}.png`), fullPage: true, style: WHOLE });
+    await A.page.getByRole('group', { name: 'Show the pints as' }).getByRole('button', { name: 'Bubbles' }).click();
+    await A.page.getByRole('group', { name: 'Area' }).getByRole('button', { name: 'All of them' }).click();
+    await A.page.waitForTimeout(600);
+    await A.page.screenshot({ path: join(out, `map-all-${name}.png`), fullPage: true, style: WHOLE });
   }
   await A.page.evaluate(() => localStorage.setItem('beer1000-theme', 'light'));
   await A.page.goto(`${site.url}/#/log`);

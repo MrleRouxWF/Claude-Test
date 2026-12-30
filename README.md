@@ -41,6 +41,10 @@ It is a web app you add to your home screen (a PWA): no app store, nothing to pa
 - **Stats.** New beers each week, pints by day of the week and time of day, a heatmap, a calendar, best, worst and
   most divisive beers, ratings, styles, strength, places, breweries, fun facts and money spent. Every chart has a
   table view. Drinking is measured in *pints’ worth*, so a third counts as 0.3 of a pint and a 440 can as 0.8.
+- **Map.** Stats → Places → *See them on a map*: every place with a position on an OpenStreetMap street map, as
+  bubbles (bigger for more pints’ worth, coloured by whoever’s had the most there) or as a heat map. Pick a person, or
+  an area (home turf and each trip away). Tap a bubble for its numbers. Logs at Home or with no place aren’t drawn;
+  the screen says how much they add up to.
 - **Practice run.** Anything logged before the start date is a practice run, kept apart from the real count.
 - **Beer lists.** Paste in a festival programme, a pub’s tap list or a bottle shop’s shelf and see at a glance which
   beers are new to the group. Tap one to log it. Lists are shared with the group and work with no signal. The app also
@@ -285,6 +289,10 @@ Then tap the sync button on Home (the circular arrows), or reopen the app.
   on the map and the date last seen. Not who found them or when in the day, and not your position. The app doesn’t
   save the position it sends to look them up. A place not seen for a year is no longer shown, and is deleted the next
   time anyone shares places.
+- **The map’s streets** are [OpenStreetMap](https://www.openstreetmap.org/copyright)’s, © OpenStreetMap
+  contributors. Showing them asks OpenStreetMap’s tile servers for the squares of map in view, which tells them
+  roughly where you’re looking and that this site is asking (its address, no page or name). Your position is never
+  sent or shown, and Home is never drawn. With no signal, the places still show, on a blank background.
 - **Beer lists** are stored with the group’s data and visible only to the group. Pasting a list sends nothing anywhere
   else. The starter lists are part of the app itself.
 - **Open Food Facts:** only when you scan a barcode or tap *Search Open Food Facts*, your phone sends the barcode
@@ -320,11 +328,12 @@ server reads first.
 
 | Where | What |
 | --- | --- |
-| `src/screens/` | Home, Log (new and edit), Beers, Beer, Lists, Person, Place, Stats, Me, sign-in |
+| `src/screens/` | Home, Log (new and edit), Beers, Beer, Lists, Person, Place, Stats, Map, Me, sign-in |
 | `src/components/` | Beer and place pickers, the camera, charts, shared bits, icons |
 | `src/lib/sync.ts` | Talking to Supabase; the offline outbox (IndexedDB) and its retry rules |
 | `src/lib/store.ts` | App state, and merging uploaded data with logs still waiting to upload |
 | `src/lib/stats.ts` | Every number: rules, finds, pace, leaderboard, breakdowns, fun facts |
+| `src/lib/map.ts`, `src/components/StreetMap.tsx` | The map’s places and areas; the street map (Leaflet, loaded when the map opens) |
 | `src/lib/normalize.ts`, `fuzzy.ts` | Beer identity and near-duplicate search (mirrors the SQL) |
 | `src/lib/venues.ts`, `placeSearch.ts` | OpenStreetMap lookup, pub ranking, and finding a place by name or postcode |
 | `src/lib/lists.ts` | Reading pasted beer lists (festival programmes, tap lists, spreadsheets) and matching them to the group’s beers |

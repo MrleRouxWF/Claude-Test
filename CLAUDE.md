@@ -127,6 +127,17 @@ tested whatever the date.
   video frame on screen, and stops the camera as soon as a photo is taken, while the page is hidden and on close.
   *Camera app* falls back to the file inputs, which stay in the DOM (the e2e run sets files on them directly). Photos
   and barcode scans share it. The e2e run uses Chromium’s fake camera (`--use-fake-device-for-media-stream`).
+- **The map screen** (`src/lib/map.ts`, `src/screens/MapScreen.tsx`, `#/map`, linked from Stats → Places) draws only
+  places with a position, from the same in-season logs as the stats; Home has no position by design and is never
+  drawn, and the screen says how many pints’ worth it leaves out (Home, no place). Areas are places chained within
+  `AREA_KM` (25 km), named by the town most of their pints were in (`townOf`, the end of the OSM address). The street
+  map (`src/components/StreetMap.tsx`, Leaflet, lazy-loaded) uses OpenStreetMap’s own tiles under their usage policy:
+  keep the “© OpenStreetMap” credit, and keep `referrerPolicy: 'strict-origin-when-cross-origin'` on the tile layer,
+  because `public/_headers` sends no Referer anywhere and the tile servers refuse requests without one. Don’t cache
+  tiles in the service worker or prefetch them (the policy bans bulk downloading). Bubble colours are set as an
+  inline `fill: var(--series-N)` once Leaflet adds the path (SVG attributes can’t take `var()`). Popups are built
+  from text nodes, never HTML: place names are typed by members. The e2e run serves stand-in tiles for
+  `tile.openstreetmap.org` and checks the Referer it gets.
 - **Migrations:** `0001_init.sql` to `0004_link_typed_places.sql` are live; never edit them. Add `0005_….sql` etc.
   (change a function they define by redefining it in the new file, as 0004 does), test locally, apply it (setup
   script or connector) and record the file name in `private.schema_migrations`. Check what landed by comparing `md5(prosrc)` per function with a local load of the

@@ -1,19 +1,15 @@
-// The picture on the map screen, with its own legend. Each design (see the
-// map/* branches) replaces this file; this stand-in lists the areas so the
-// screen works on its own.
-import { pintsText } from '../lib/format';
+// The picture on the map screen: option 1, a street map. Leaflet and its
+// styles load only when the screen opens (about 45 KB), not with the app.
+import { lazy, Suspense } from 'react';
 import type { MapData } from '../lib/map';
 import type { Profile } from '../lib/types';
 
-export function MapView({ data }: { data: MapData; profiles: Profile[]; who: string | null }) {
+const StreetMap = lazy(() => import('./StreetMap'));
+
+export function MapView(props: { data: MapData; profiles: Profile[]; who: string | null }) {
   return (
-    <ul className="stack" style={{ gap: 6, margin: 0, padding: 0, listStyle: 'none' }}>
-      {data.areas.map((a) => (
-        <li key={a.key} className="spread">
-          <span>{a.name}</span>
-          <span className="muted">{pintsText(a.pints)}</span>
-        </li>
-      ))}
-    </ul>
+    <Suspense fallback={<div className="street-map small muted">Loading the map…</div>}>
+      <StreetMap {...props} />
+    </Suspense>
   );
 }
