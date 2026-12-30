@@ -120,3 +120,35 @@ describe('areas', () => {
     expect(townOf(null)).toBeNull();
   });
 });
+
+describe('nights out and the replay', () => {
+  const crawl = [
+    log(J, punk.id, '2027-01-08T19:00:00Z', at(york.id)),
+    log(J, table.id, '2027-01-08T20:00:00Z', at(york.id)),
+    log(S, punk.id, '2027-01-08T20:30:00Z', at(york.id)),
+    log(J, stout.id, '2027-01-08T21:00:00Z', at(home.id)), // Home breaks nothing and is never drawn
+    log(J, punk.id, '2027-01-08T22:00:00Z', at(fatCat.id)),
+    log(J, stout.id, '2027-01-09T01:30:00Z', at(york.id)), // after midnight: still the same beer day
+    log(S, table.id, '2027-01-09T20:00:00Z', at(fatCat.id)),
+  ];
+
+  it('follows each person’s beer day from place to place, in order', () => {
+    const d = mapData(stats(crawl), venues);
+    expect(d.nights).toEqual([{ user: J, day: '2027-01-08', stops: [york.id, fatCat.id, york.id] }]); // Sam stayed put
+  });
+
+  it('adds up each place’s pints per beer day', () => {
+    const d = mapData(stats(crawl), venues);
+    expect(d.steps.map((x) => [x.day, x.venue, Math.round(x.pints * 100) / 100])).toEqual([
+      ['2027-01-08', york.id, 4],
+      ['2027-01-08', fatCat.id, 1],
+      ['2027-01-09', fatCat.id, 1],
+    ]);
+    expect(d.steps.reduce((n, x) => n + x.pints, 0)).toBeCloseTo(d.mapped, 9);
+  });
+
+  it('keeps to the person picked', () => {
+    expect(mapData(stats(crawl), venues, S).nights).toEqual([]);
+    expect(mapData(stats(crawl), venues, S).steps.map((x) => x.venue)).toEqual([york.id, fatCat.id]);
+  });
+});

@@ -486,6 +486,48 @@ await step('the map lists the places with a position, for everyone or one person
   await card.getByRole('button', { name: 'Show chart' }).click();
 });
 
+await step('the constellation: stars to scale with numbers, heat hexagons, nights out and a replay', async () => {
+  const chart = A.page.locator('.constellation');
+  await chart.locator('svg .star').first().waitFor();
+  assert.match(await chart.locator('.scale-bar text').textContent(), /^\d+ (m|km)$/);
+  await chart.locator('.north', { hasText: 'N' }).waitFor();
+  // tap a star: its numbers, and a way to the place
+  await chart.locator('svg .hit').first().dispatchEvent('pointerdown');
+  const tip = chart.locator('.tooltip');
+  await tip.waitFor();
+  assert.match(await tip.innerText(), /pints?\n|pints?$/m);
+  const open = A.page.getByRole('link', { name: /^Open .+ ›$/ });
+  await open.waitFor();
+  const name = (await open.textContent()).replace(/^Open | ›$/g, '');
+  await open.click();
+  await A.page.getByRole('heading', { name }).waitFor();
+  await A.page.goBack();
+  await chart.locator('svg .star').first().waitFor();
+  // heat: hexagons with a scale
+  const view = A.page.getByRole('group', { name: 'Show the pints as' });
+  await view.getByRole('button', { name: 'Heat' }).click();
+  await chart.locator('svg .hex').first().waitFor();
+  assert.equal(await chart.locator('svg .star').count(), 0);
+  await A.page.getByText(/The pints, added up in patches about \d/).waitFor();
+  // nights out: the lines between places drunk at the same night, or a word that there are none yet
+  await view.getByRole('button', { name: 'Nights out' }).click();
+  const walks = await chart.locator('svg .walk').count();
+  if (walks) await A.page.getByText(/nights? out at two or more places\. The longest: \d+ places on/).waitFor();
+  else await A.page.getByText('No nights out at two or more places here yet.').waitFor();
+  // replay: the days go by, then the full picture comes back
+  await view.getByRole('button', { name: 'Stars' }).click();
+  const replay = A.page.getByRole('button', { name: 'Replay the season' });
+  if (await replay.count()) {
+    await replay.click();
+    await chart.locator('.replay-date').waitFor();
+    assert.match(await chart.locator('.replay-date').textContent(), /so far/);
+    await A.page.getByRole('button', { name: 'Stop' }).click();
+    await chart.locator('.replay-date').waitFor({ state: 'detached' });
+    await replay.click();
+    await chart.locator('.replay-date').waitFor({ state: 'detached', timeout: 15_000 });
+  }
+});
+
 await step('a member can only edit their own logs', async () => {
   const theirs = (await q(`select l.id from public.logs l join public.profiles p on p.id = l.user_id where p.display_name = 'Sam' limit 1`))[0].id;
   await A.page.goto(`${site.url}/#/edit/${theirs}`);
@@ -1207,6 +1249,69 @@ await step('the barcode button uses the same camera; “Camera app”, and a cam
   await page.reload(); // the phone's own camera again
 });
 
+// last, because it adds logs on earlier days that no step above expects
+await step('the constellation draws a pub crawl as nights out, and replays the season day by day', async () => {
+  const [me] = await q(`select id from public.profiles where display_name = 'Jamie'`);
+  const [beer] = await q(`select id from public.beers order by name limit 1`);
+  // a weekend away, far from every other place, so its area holds only these
+  const pub = async (name, lat, lng, street) =>
+    (await q(`insert into public.venues (name, kind, lat, lng, address) values ($1, 'pub', $2, $3, $4) returning id`, [name, lat, lng, `${street}, Edinburgh`]))[0].id;
+  const bow = await pub('The Bow Bar', 55.9486, -3.1937, 'Victoria Street');
+  const sandy = await pub('Sandy Bell’s', 55.9459, -3.1906, 'Forrest Road');
+  const abbotsford = await pub('The Abbotsford', 55.9535, -3.1923, 'Rose Street');
+  const ago = (days, hour) => {
+    const d = new Date(Date.now() - days * 86_400_000);
+    d.setUTCHours(hour, 0, 0, 0);
+    return d.toISOString();
+  };
+  for (const [venue, at] of [
+    [bow, ago(3, 18)],
+    [sandy, ago(3, 19)],
+    [abbotsford, ago(3, 21)],
+    [sandy, ago(2, 19)],
+    [bow, ago(2, 20)],
+  ]) {
+    await q(`insert into public.logs (id, user_id, beer_id, venue_id, drunk_at, rating, volume_ml) values (gen_random_uuid(), $1, $2, $3, $4, 7, 568)`, [me.id, beer.id, venue, at]);
+  }
+  await A.page.goto(`${site.url}/#/stats`);
+  await A.page.reload();
+  await A.page.getByRole('link', { name: 'See them on a map' }).click();
+  const chart = A.page.locator('.constellation');
+  await A.page.getByRole('group', { name: 'Area' }).getByRole('button', { name: 'Edinburgh' }).click();
+  await chart.locator('svg .star').nth(2).waitFor();
+  assert.equal(await chart.locator('svg .star').count(), 3);
+  const view = A.page.getByRole('group', { name: 'Show the pints as' });
+  await view.getByRole('button', { name: 'Nights out' }).click();
+  // The Bow Bar – Sandy Bell’s was walked on both nights; Sandy Bell’s – The Abbotsford on one. (Two days
+  // ago also has the beer logged in York by an earlier step: a night's stops elsewhere don't stop it counting here.)
+  assert.equal(await chart.locator('svg .walk').count(), 2);
+  await A.page.getByText('2 nights out at two or more places. The longest: 3 places on').waitFor();
+  await A.page.getByText(/Most walked: (The Bow Bar – Sandy Bell’s|Sandy Bell’s – The Bow Bar), 2 nights\./).waitFor();
+  await chart.locator('svg .hit-line').first().dispatchEvent('pointerdown');
+  assert.match(await chart.locator('.tooltip').innerText(), /2\s*nights out/);
+  // the replay starts on the first day with only The Crown, Whitelocks and The Grove, and ends with everything back
+  await view.getByRole('button', { name: 'Stars' }).click();
+  await A.page.getByRole('button', { name: 'Replay the season' }).click();
+  await chart.locator('.replay-date').waitFor();
+  const [day, sofar] = await chart.locator('.replay-date text').allTextContents();
+  assert.match(day, /^\w{3} \d{1,2} \w{3}$/);
+  assert.match(sofar, /^\d+(\.\d)? pints? so far$/);
+  await A.page.getByRole('button', { name: 'Stop' }).waitFor();
+  await chart.locator('.replay-date').waitFor({ state: 'detached', timeout: 15_000 });
+  await A.page.getByRole('button', { name: 'Replay the season' }).waitFor();
+  assert.equal(await chart.locator('svg .star').count(), 3);
+  // every area as one star; tapping one offers to zoom in to it
+  const areas = A.page.getByRole('group', { name: 'Area' });
+  await areas.getByRole('button', { name: 'All of them' }).click();
+  await A.page.getByText('Each star is a whole area').waitFor();
+  assert.equal(await chart.locator('svg .star').count(), (await areas.getByRole('button').count()) - 1);
+  await chart.locator('svg .star-label', { hasText: 'Edinburgh · 5 pints' }).waitFor();
+  await chart.locator('svg .hit[data-star="Edinburgh"]').dispatchEvent('pointerdown');
+  await A.page.getByRole('button', { name: 'Zoom in to Edinburgh' }).click();
+  assert.equal(await areas.getByRole('button', { name: 'Edinburgh' }).getAttribute('aria-pressed'), 'true');
+  await view.getByRole('button', { name: 'Stars' }).waitFor();
+});
+
 if (SHOTS) await screenshots();
 
 await browser.close();
@@ -1237,7 +1342,24 @@ async function screenshots() {
     await A.page.goto(`${site.url}/#/map`);
     await A.page.getByRole('heading', { name: 'Where the pints were' }).waitFor();
     await A.page.waitForTimeout(600);
-    await A.page.screenshot({ path: join(out, `map-${name}.png`), fullPage: true });
+    await A.page.screenshot({ path: join(out, `map-${name}.png`), fullPage: true, style: WHOLE });
+    const view = A.page.getByRole('group', { name: 'Show the pints as' });
+    for (const [label, file] of [
+      ['Heat', 'heat'],
+      ['Nights out', 'nights'],
+    ]) {
+      await view.getByRole('button', { name: label }).click();
+      await A.page.waitForTimeout(300);
+      await A.page.screenshot({ path: join(out, `map-${file}-${name}.png`), fullPage: true, style: WHOLE });
+    }
+    await view.getByRole('button', { name: 'Stars' }).click();
+    await A.page.getByRole('button', { name: 'Replay the season' }).click();
+    await A.page.waitForTimeout(2600);
+    await A.page.screenshot({ path: join(out, `map-replay-${name}.png`), fullPage: true, style: WHOLE });
+    await A.page.getByRole('button', { name: 'Stop' }).click();
+    await A.page.getByRole('group', { name: 'Area' }).getByRole('button', { name: 'All of them' }).click();
+    await A.page.waitForTimeout(300);
+    await A.page.screenshot({ path: join(out, `map-all-${name}.png`), fullPage: true, style: WHOLE });
   }
   await A.page.evaluate(() => localStorage.setItem('beer1000-theme', 'light'));
   await A.page.goto(`${site.url}/#/log`);
