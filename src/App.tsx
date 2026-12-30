@@ -45,8 +45,8 @@ const TABS: Array<{ path: string; label: string; icon: IconName }> = [
   { path: '/', label: 'Home', icon: 'home' },
   { path: '/beers', label: 'Beers', icon: 'list' },
   { path: '/log', label: 'Log', icon: 'plus' },
+  { path: '/map', label: 'Map', icon: 'map' },
   { path: '/stats', label: 'Stats', icon: 'chart' },
-  { path: '/me', label: 'Me', icon: 'user' },
 ];
 
 function Shell() {
@@ -97,10 +97,12 @@ function Shell() {
       screen = <HomeScreen />;
   }
 
-  const active = ['beer', 'lists', 'list'].includes(first) ? '/beers' : first === 'place' || first === 'person' || first === 'map' ? '/stats' : `/${first ?? ''}`;
+  // Me has no tab: it opens from the button at the top of Home
+  const active = ['beer', 'lists', 'list'].includes(first) ? '/beers' : first === 'place' || first === 'person' ? '/stats' : `/${first ?? ''}`;
   return (
     <>
-      <main className="app" style={fullScreen ? { paddingBottom: 'calc(var(--safe-b) + 24px)' } : undefined}>
+      {/* the map tab fills the screen, so dragging moves the map and never the page */}
+      <main className={first === 'map' ? 'app fill' : 'app'} style={fullScreen ? { paddingBottom: 'calc(var(--safe-b) + 24px)' } : undefined}>
         {updateReady && (
           <div className="banner info" style={{ marginBottom: 10 }}>
             <Icon name="refresh" />

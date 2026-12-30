@@ -369,6 +369,15 @@ await step('log a new beer with a photo; the pub is found from GPS', async () =>
   await A.page.getByRole('button', { name: 'Use this beer' }).click();
   await A.page.getByText('New for the group: practice #1').waitFor();
   await pickRating(A.page, 8);
+  // the group's words for the number picked, and all ten under “How we rate”, the one picked marked
+  await A.page.locator('.rate-words', { hasText: '8 – would buy keg' }).waitFor();
+  await A.page.getByRole('button', { name: 'How we rate' }).click();
+  const guide = A.page.getByRole('dialog', { name: 'How we rate' });
+  assert.equal(await guide.locator('li').count(), 10);
+  assert.match(await guide.locator('li').nth(4).innerText(), /^5\s*average$/);
+  assert.match(await guide.locator('li[aria-current="true"]').innerText(), /^8\s*would buy keg$/);
+  await guide.getByRole('button', { name: 'Close' }).click();
+  await guide.waitFor({ state: 'detached' });
   await A.page.getByRole('button', { name: /The Crown/ }).waitFor();
   await A.page.getByText('Picked from your location').waitFor();
   await A.page.getByRole('button', { name: 'Save', exact: true }).click();
@@ -531,13 +540,24 @@ await step('stats render, with a table view for each chart', async () => {
   await A.page.locator('table.data').nth(1).waitFor();
 });
 
-await step('the map lists the places with a position, for everyone or one person', async () => {
+await step('the map has a tab of its own (Me moves to the top of Home); it lists the places with a position, for everyone or one person', async () => {
+  const bar = A.page.getByRole('navigation', { name: 'Main' });
   await A.page.goto(`${site.url}/#/stats`);
+  assert.deepEqual((await bar.locator('a').allInnerTexts()).map((t) => t.trim()), ['Home', 'Beers', '', 'Map', 'Stats']);
   await A.page.getByRole('link', { name: 'See them on a map' }).click();
   await A.page.getByRole('heading', { name: 'Map' }).waitFor();
-  await A.page.getByRole('heading', { name: 'Where the pints were' }).waitFor();
+  await bar.locator('a[aria-current="page"]', { hasText: 'Map' }).waitFor();
+  // Me opens from the button at the top of Home, and goes back there
+  await bar.getByRole('link', { name: 'Home', exact: true }).click();
+  await A.page.getByRole('link', { name: 'Me', exact: true }).click();
+  await A.page.getByRole('heading', { name: 'Me', exact: true }).waitFor();
+  assert.equal(await bar.locator('a[aria-current="page"]').count(), 0);
+  await A.page.getByRole('button', { name: 'Back' }).click();
+  await A.page.getByRole('link', { name: 'Me', exact: true }).waitFor();
+  await bar.getByRole('link', { name: 'Map', exact: true }).click();
+  await A.page.getByRole('heading', { name: 'Map' }).waitFor();
+  await A.page.getByRole('button', { name: 'Show table' }).click();
   const card = A.page.locator('.chart-card', { hasText: 'Where the pints were' });
-  await card.getByRole('button', { name: 'Show table' }).click();
   await card.locator('table.data', { hasText: 'The Crown' }).waitFor();
   assert.equal(await card.locator('table.data th', { hasText: 'Most pints' }).count(), 1);
   // one person: their pints only, and no “most pints” column
@@ -545,7 +565,7 @@ await step('the map lists the places with a position, for everyone or one person
   await card.locator('table.data').waitFor();
   assert.equal(await card.locator('table.data th', { hasText: 'Most pints' }).count(), 0);
   await A.page.getByRole('group', { name: 'Whose pints' }).getByRole('button', { name: 'Everyone' }).click();
-  await card.getByRole('button', { name: 'Show chart' }).click();
+  await card.getByRole('button', { name: 'Show map' }).click();
 });
 
 await step('the map: stars over OpenStreetMap’s streets (credited, told which site asks), with numbers, heat, nights out and areas', async () => {
@@ -602,12 +622,24 @@ await step('the map: stars over OpenStreetMap’s streets (credited, told which 
   await A.page.getByRole('button', { name: /^Zoom in to / }).click();
   await zoomedOut.waitFor({ state: 'detached' });
   await A.page.waitForFunction((n) => document.querySelectorAll('.star-layer svg .star').length === n, places);
-  // on a phone one finger scrolls the page, so the map never traps it, and it says how to move the map
-  assert.ok(!(await map.evaluate((el) => el.classList.contains('leaflet-touch-drag'))));
-  assert.match(await map.evaluate((el) => getComputedStyle(el).touchAction), /pan-y/);
-  await map.dispatchEvent('touchmove', { touches: [{ identifier: 1, clientX: 120, clientY: 300 }] });
-  await chart.locator('.map-hint.on', { hasText: 'Use two fingers to move the map' }).waitFor();
-  await chart.locator('.map-hint.on').waitFor({ state: 'detached' });
+  // the map has the screen to itself, so one finger moves it, and the page never scrolls
+  assert.ok(await map.evaluate((el) => el.classList.contains('leaflet-touch-drag')));
+  assert.equal(await map.evaluate((el) => getComputedStyle(el).touchAction), 'none');
+  assert.ok(await A.page.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1), 'the map tab scrolls');
+  const dragged = await chart.locator('svg .hit').first().getAttribute('data-star');
+  const where = () => chart.locator(`svg .hit[data-star="${dragged}"]`).evaluate((c) => [Number(c.getAttribute('cx')), Number(c.getAttribute('cy'))]);
+  const [x1, y1] = await where();
+  const frame = await map.boundingBox();
+  const [fx, fy] = [frame.x + frame.width / 2, frame.y + frame.height / 2];
+  const finger = await A.context.newCDPSession(A.page);
+  await finger.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: fx, y: fy }] });
+  for (let i = 1; i <= 8; i++) await finger.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: fx - i * 8, y: fy + i * 4 }] });
+  await finger.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await finger.detach();
+  await A.page.waitForTimeout(500);
+  const [x2, y2] = await where();
+  assert.ok(x2 - x1 < -40 && y2 - y1 > 20, `the star moved by ${x2 - x1}, ${y2 - y1}`);
+  assert.equal(await A.page.evaluate(() => scrollY), 0);
   // the streets can go: then no tile is asked for, and the stars are on a night sky
   await A.page.getByRole('button', { name: 'Hide the streets' }).click();
   await A.page.waitForFunction(() => !document.querySelector('.star-map img.leaflet-tile') && document.querySelector('.star-map').classList.contains('sky'));
@@ -1377,7 +1409,7 @@ await step('the map draws a pub crawl as nights out, and replays the season day 
   }
   await A.page.goto(`${site.url}/#/stats`);
   await A.page.reload();
-  await A.page.getByRole('link', { name: 'See them on a map' }).click();
+  await A.page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Map', exact: true }).click();
   const chart = A.page.locator('.constellation');
   const areas = A.page.getByRole('group', { name: 'Area' });
   const stars = (n) => A.page.waitForFunction((k) => document.querySelectorAll('.star-layer svg .star').length === k, n);
@@ -1417,6 +1449,32 @@ await step('the map draws a pub crawl as nights out, and replays the season day 
   await stars(3);
 });
 
+await step('from the start until the first log, Stats and the map say nothing’s been logged yet, not that it hasn’t started', async () => {
+  const [was] = await q(`select starts_at, ends_at from public.settings`);
+  // the start moves to just after the last log: the challenge has begun, and nothing is in it yet
+  await q(`update public.settings set starts_at = (select max(drunk_at) from public.logs) + interval '1 second'`);
+  assert.deepEqual(await q(`select starts_at < now() as begun from public.settings`), [{ begun: true }]);
+  // Home shows the challenge once the phone has the new start; Stats, opened after that, starts on the challenge
+  await A.page.goto(`${site.url}/#/`);
+  await A.page.reload();
+  await A.page.getByText('Different beers between you').waitFor();
+  await A.page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Stats', exact: true }).click();
+  await A.page.getByRole('button', { name: 'The challenge', pressed: true }).waitFor();
+  await A.page.getByText('Nothing logged yet', { exact: true }).waitFor();
+  await A.page.getByText(/^Counting started \d{1,2} [A-Z][a-z]+\.$/).waitFor();
+  assert.equal(await A.page.getByText('The challenge hasn’t started yet').count(), 0);
+  if (SHOTS) await A.page.screenshot({ path: shot('stats-started-empty.png'), style: QUIET });
+  await A.page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Map', exact: true }).click();
+  await A.page.getByRole('heading', { name: 'Map' }).waitFor();
+  await A.page.getByRole('button', { name: 'The challenge', pressed: true }).waitFor();
+  await A.page.getByText('Nothing logged yet', { exact: true }).waitFor();
+  // and back to the practice run
+  await q(`update public.settings set starts_at = $1, ends_at = $2`, [was.starts_at, was.ends_at]);
+  await A.page.goto(`${site.url}/#/`);
+  await A.page.reload();
+  await A.page.getByText(/^Practice run · the count starts/).waitFor();
+});
+
 if (SHOTS) await screenshots();
 
 await browser.close();
@@ -1445,10 +1503,10 @@ async function screenshots() {
     await A.page.waitForTimeout(300);
     await A.page.screenshot({ path: join(out, `stats-${name}.png`), fullPage: true });
     await A.page.goto(`${site.url}/#/map`);
-    await A.page.getByRole('heading', { name: 'Where the pints were' }).waitFor();
+    await A.page.locator('.star-layer svg .star').first().waitFor();
     await A.page.waitForFunction(() => document.querySelectorAll('.star-map img.leaflet-tile').length >= 4 && [...document.querySelectorAll('.star-map img.leaflet-tile')].every((t) => t.complete));
     await A.page.waitForTimeout(600);
-    await A.page.screenshot({ path: join(out, `map-${name}.png`), fullPage: true, style: WHOLE });
+    await A.page.screenshot({ path: join(out, `map-${name}.png`), style: QUIET });
     const view = A.page.getByRole('group', { name: 'Show the pints as' });
     for (const [label, file] of [
       ['Heat', 'heat'],
@@ -1456,21 +1514,21 @@ async function screenshots() {
     ]) {
       await view.getByRole('button', { name: label }).click();
       await A.page.waitForTimeout(300);
-      await A.page.screenshot({ path: join(out, `map-${file}-${name}.png`), fullPage: true, style: WHOLE });
+      await A.page.screenshot({ path: join(out, `map-${file}-${name}.png`), style: QUIET });
     }
     await view.getByRole('button', { name: 'Stars' }).click();
     await A.page.getByRole('button', { name: 'Replay the season' }).click();
     await A.page.waitForTimeout(2600);
-    await A.page.screenshot({ path: join(out, `map-replay-${name}.png`), fullPage: true, style: WHOLE });
+    await A.page.screenshot({ path: join(out, `map-replay-${name}.png`), style: QUIET });
     await A.page.getByRole('button', { name: 'Stop' }).click();
     await A.page.getByRole('button', { name: 'Hide the streets' }).click();
     await A.page.waitForTimeout(300);
-    await A.page.screenshot({ path: join(out, `map-sky-${name}.png`), fullPage: true, style: WHOLE });
+    await A.page.screenshot({ path: join(out, `map-sky-${name}.png`), style: QUIET });
     await A.page.getByRole('button', { name: 'Show the streets' }).click();
     await A.page.getByRole('group', { name: 'Area' }).getByRole('button', { name: 'All of them' }).click();
     await A.page.waitForTimeout(800);
     await A.page.waitForFunction(() => [...document.querySelectorAll('.star-map img.leaflet-tile')].every((t) => t.complete));
-    await A.page.screenshot({ path: join(out, `map-all-${name}.png`), fullPage: true, style: WHOLE });
+    await A.page.screenshot({ path: join(out, `map-all-${name}.png`), style: QUIET });
   }
   await A.page.evaluate(() => localStorage.setItem('beer1000-theme', 'light'));
   await A.page.goto(`${site.url}/#/log`);
@@ -1481,6 +1539,10 @@ async function screenshots() {
   await pickRating(A.page, 9);
   await A.page.getByRole('button', { name: /The Crown/ }).waitFor();
   await A.page.screenshot({ path: join(out, 'log-light.png'), fullPage: true });
+  await A.page.getByRole('button', { name: 'How we rate' }).click();
+  await A.page.waitForTimeout(300);
+  await A.page.screenshot({ path: join(out, 'rating-guide.png'), style: QUIET });
+  await A.page.getByRole('dialog', { name: 'How we rate' }).getByRole('button', { name: 'Close' }).click();
   // the camera inside the app (Chromium's fake camera), then the same with the camera blocked
   const camera = A.page.getByRole('dialog', { name: 'Camera' });
   await A.page.getByRole('button', { name: 'Retake' }).click();

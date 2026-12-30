@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { pints, pintsText } from '../../src/lib/format';
-import { computeStats, currentSeason, inSeason, previewLog, ruleCheck, type StatsInput } from '../../src/lib/stats';
+import { computeStats, currentSeason, emptySeason, inSeason, previewLog, ruleCheck, type StatsInput } from '../../src/lib/stats';
 import { beer, byId, log, profile, settings, venue } from './fixtures';
 
 const J = 'u-jamie';
@@ -61,6 +61,18 @@ describe('seasons', () => {
   it('knows which season it is now', () => {
     expect(currentSeason(s, Date.parse('2026-12-07T12:00:00Z'))).toBe('practice');
     expect(currentSeason(s, Date.parse('2027-03-01T12:00:00Z'))).toBe('challenge');
+  });
+  it('with nothing logged, says the challenge hasn’t started only until it has', () => {
+    expect(emptySeason(s, 'challenge', Date.parse('2026-12-31T23:59:59Z'))).toEqual({
+      title: 'The challenge hasn’t started yet',
+      body: 'Counting starts 1 Jan.',
+    });
+    // from midnight until the first log: started, nothing logged
+    expect(emptySeason(s, 'challenge', Date.parse('2027-01-01T00:00:00Z'))).toEqual({ title: 'Nothing logged yet', body: 'Counting started 1 Jan.' });
+    expect(emptySeason(s, 'practice', Date.parse('2027-01-01T00:05:00Z')).title).toBe('No practice logs');
+    // the start day is the group's: midnight in London in summer is 23:00 the day before in UTC
+    const summer = settings({ starts_at: '2027-05-31T23:00:00Z' });
+    expect(emptySeason(summer, 'challenge', Date.parse('2027-05-01T12:00:00Z')).body).toBe('Counting starts 1 Jun.');
   });
 });
 

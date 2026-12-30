@@ -17,7 +17,8 @@ It is a web app you add to your home screen (a PWA): no app store, nothing to pa
 ## What it does
 
 - **Logging.** Take a photo (or pick one), find the beer in the group’s list or add it, tap a rating from 1 to 10, and
-  save. You can also record the measure, how it was served, the price and a note. The time is recorded
+  save. The rating is on the group’s own scale, from “may as well drink bleach” to “have died and gone to heaven”: the
+  words for the number you tap show under it, and *How we rate* lists all ten. You can also record the measure, how it was served, the price and a note. The time is recorded
   automatically, and so is the place: the app looks up pubs, bars and breweries near you on OpenStreetMap. It only
   picks one for you when it is clearly the closest; otherwise it asks. When the free map services are down, it lists
   the places your phone found there before and the places the group’s phones have found nearby. Logging a beer from
@@ -44,12 +45,12 @@ It is a web app you add to your home screen (a PWA): no app store, nothing to pa
 - **Stats.** New beers each week, pints by day of the week and time of day, a heatmap, a calendar, best, worst and
   most divisive beers, ratings, styles, strength, places, breweries, fun facts and money spent. Every chart has a
   table view. Drinking is measured in *pints’ worth*, so a third counts as 0.3 of a pint and a 440 can as 0.8.
-- **Map.** Stats → Places → *See them on a map*: the group’s places as a constellation over an OpenStreetMap street
-  map. Each place is a star, bigger for more pints’ worth and coloured by whoever’s had the most there; faint lines
+- **Map.** The *Map* tab (or Stats → Places → *See them on a map*): the group’s places as a constellation over an
+  OpenStreetMap street map, filling the screen. Each place is a star, bigger for more pints’ worth and coloured by whoever’s had the most there; faint lines
   join the places drunk at on the same night. *Heat* adds the pints up in patches; *Nights out* is the lines alone,
   thicker for the steps walked most. *Replay the season* plays it back day by day. Pick a person, or jump to an area
-  (home turf and each trip away); zoomed out, each area is one star. On a phone one finger scrolls the page as usual
-  and two move the map. *Hide the streets* leaves the stars on a plain night sky, which is also what you get with no
+  (home turf and each trip away); zoomed out, each area is one star. One finger moves the map and two zoom it; the
+  page itself doesn’t scroll, so the map never fights it. *Show table* has the same numbers. *Hide the streets* leaves the stars on a plain night sky, which is also what you get with no
   signal. Logs at Home or with no place aren’t drawn; the screen says how much they add up to.
 - **Practice run.** Anything logged before the start date is a practice run, kept apart from the real count.
 - **Beer lists.** Paste in a festival programme, a pub’s tap list or a bottle shop’s shelf and see at a glance which
@@ -340,6 +341,7 @@ server reads first.
 | `src/lib/store.ts` | App state, and merging uploaded data with logs still waiting to upload |
 | `src/lib/stats.ts` | Every number: rules, finds, pace, leaderboard, breakdowns, fun facts |
 | `src/lib/map.ts`, `mapDraw.ts`, `src/components/StarMap.tsx` | The map’s places, areas, nights out and replay steps; how they’re drawn; the stars over the street map (Leaflet, loaded when the map opens) |
+| `src/lib/ratings.ts` | The group’s rating scale: the words for each number from 1 to 10 |
 | `src/lib/normalize.ts`, `fuzzy.ts` | Beer identity and near-duplicate search (mirrors the SQL) |
 | `src/lib/venues.ts`, `placeSearch.ts` | OpenStreetMap lookup, pub ranking, and finding a place by name or postcode |
 | `src/lib/lists.ts` | Reading pasted beer lists (festival programmes, tap lists, spreadsheets) and matching them to the group’s beers |
