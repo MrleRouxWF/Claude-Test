@@ -74,7 +74,7 @@ interface Drawn {
 
 const boundsOf = (ps: Array<{ lat: number; lng: number }>) => L.latLngBounds(ps.map((p) => [p.lat, p.lng] as [number, number]));
 
-export default function StarMap({ data, profiles, who }: { data: MapData; profiles: Profile[]; who: string | null }) {
+export default function StarMap({ data, profiles, who, extra }: { data: MapData; profiles: Profile[]; who: string | null; extra?: ReactNode }) {
   const [wrap, width] = useWidth<HTMLDivElement>();
   const { tip, show, hide } = useTip(wrap);
   const hideTip = useRef(hide);
@@ -91,21 +91,17 @@ export default function StarMap({ data, profiles, who }: { data: MapData; profil
   const [streets, setStreets] = useState(true);
   const [tilesFailed, setTilesFailed] = useState(false);
   const [picked, setPicked] = useState<string | null>(null);
-  const [hint, setHint] = useState(false);
   const replay = useReplay(data);
 
   // the map itself, once
   useEffect(() => {
-    // on a phone one finger scrolls the page, as everywhere else in the app; two move and zoom the map
-    const touch = window.matchMedia('(pointer: coarse)').matches;
+    // the map has its own tab, filling the screen, so one finger moves it: there's no page to scroll
     const m = L.map(box.current!, {
       zoomSnap: 0.5,
       minZoom: 3,
       maxZoom: 18,
       zoomControl: false,
       attributionControl: false,
-      dragging: !touch,
-      scrollWheelZoom: false,
     });
     L.control.zoom({ position: 'topright' }).addTo(m);
     L.control.attribution({ prefix: false }).addTo(m);
@@ -147,19 +143,14 @@ export default function StarMap({ data, profiles, who }: { data: MapData; profil
       setPicked(null);
       hideTip.current();
     });
-    let hintTimer = 0;
-    const swiped = (e: TouchEvent) => {
-      window.clearTimeout(hintTimer);
-      setHint(e.touches.length === 1);
-      if (e.touches.length === 1) hintTimer = window.setTimeout(() => setHint(false), 1500);
-    };
-    if (touch) m.getContainer().addEventListener('touchmove', swiped, { passive: true });
+    // its size is whatever the tab leaves it (less when the words under it run longer): Leaflet is told
+    const resized = new ResizeObserver(() => m.invalidateSize());
+    resized.observe(m.getContainer());
     setMap(m);
     setLayer(stars);
     return () => {
       cancelAnimationFrame(raf);
-      window.clearTimeout(hintTimer);
-      m.getContainer().removeEventListener('touchmove', swiped);
+      resized.disconnect();
       m.remove();
       stars.remove();
       tiles.current = null;
@@ -196,10 +187,6 @@ export default function StarMap({ data, profiles, who }: { data: MapData; profil
     fitted.current = fitFor;
     setPlaced(true);
   }, [map, main, fitFor, data, placed]);
-
-  useEffect(() => {
-    if (map && width) map.invalidateSize();
-  }, [map, width]);
 
   // a new view starts afresh
   useEffect(() => {
@@ -457,20 +444,23 @@ export default function StarMap({ data, profiles, who }: { data: MapData; profil
       : null;
 
   return (
-    <div className="stack" style={{ gap: 10 }}>
-      <div className="segmented" role="group" aria-label="Show the pints as">
-        <button aria-pressed={mode === 'stars'} onClick={() => setMode('stars')}>
-          Stars
-        </button>
-        <button aria-pressed={mode === 'heat'} onClick={() => setMode('heat')}>
-          Heat
-        </button>
-        <button aria-pressed={mode === 'nights'} onClick={() => setMode('nights')}>
-          Nights out
-        </button>
+    <div className="map-fill">
+      <div className="mode-row">
+        <div className="segmented" role="group" aria-label="Show the pints as">
+          <button aria-pressed={mode === 'stars'} onClick={() => setMode('stars')}>
+            Stars
+          </button>
+          <button aria-pressed={mode === 'heat'} onClick={() => setMode('heat')}>
+            Heat
+          </button>
+          <button aria-pressed={mode === 'nights'} onClick={() => setMode('nights')}>
+            Nights out
+          </button>
+        </div>
+        {extra}
       </div>
       {data.areas.length > 1 && (
-        <div className="chips" role="group" aria-label="Area">
+        <div className="chips scroll" role="group" aria-label="Area">
           {data.areas.map((a) => (
             <button key={a.key} className="chip" aria-pressed={!zoomedOut && inView?.key === a.key} onClick={() => fitTo(a.places)}>
               {a.name}
@@ -481,37 +471,36 @@ export default function StarMap({ data, profiles, who }: { data: MapData; profil
           </button>
         </div>
       )}
-      {view === 'heat' ? (
-        <>
-          <div className="small muted">The pints, added up in patches about {patchText(hexSize, mpp)} across.</div>
-          <SeqLegend max={maxHex} unit="pints" format={pints} />
-        </>
-      ) : mode === 'nights' && !zoomedOut ? (
-        <div className="small muted">
-          {lines.length || areaWalks.length
-            ? 'A line joins two places drunk at one after the other on the same night; the thicker, the more nights.'
-            : 'No nights out at two or more places here yet.'}
-        </div>
-      ) : (
-        <>
-          <div className="small muted">
-            {zoomedOut
-              ? `Zoomed out, each star is a whole area${mode === 'nights' ? '. Zoom in to one to see its nights out.' : ': the bigger, the more pints.'}`
-              : `Each star is a place: the bigger, the more pints${lines.length ? '; lines join places drunk at on the same night' : ''}.`}
-            {legend.length ? ' The colour is whoever’s had the most there.' : ''}
-          </div>
-          {legend.length > 0 && <Legend items={legend} />}
-        </>
-      )}
       <div className="chart constellation" ref={wrap} onPointerLeave={hide}>
         <div ref={box} className="star-map" role="region" aria-label={`Map of ${int(data.places.length)} places. The table has the same numbers.`} />
         {stars}
-        <div className={`map-hint${hint ? ' on' : ''}`} aria-hidden="true">
-          Use two fingers to move the map
-        </div>
         <TipBox tip={tip} width={width} />
       </div>
       {streets && tilesFailed && <Banner kind="warn">The street map didn’t load (no signal?). The stars are still shown.</Banner>}
+      <div className="map-key">
+        {view === 'heat' ? (
+          <>
+            <div className="small muted">The pints, added up in patches about {patchText(hexSize, mpp)} across.</div>
+            <SeqLegend max={maxHex} unit="pints" format={pints} />
+          </>
+        ) : mode === 'nights' && !zoomedOut ? (
+          <div className="small muted">
+            {lines.length || areaWalks.length
+              ? 'A line joins two places drunk at one after the other on the same night; the thicker, the more nights.'
+              : 'No nights out at two or more places here yet.'}
+          </div>
+        ) : (
+          <>
+            <div className="small muted">
+              {zoomedOut
+                ? `Zoomed out, each star is a whole area${mode === 'nights' ? '. Zoom in to one to see its nights out.' : ': the bigger, the more pints.'}`
+                : `Each star is a place: the bigger, the more pints${lines.length ? '; lines join places drunk at on the same night' : ''}.`}
+              {legend.length ? ' The colour is whoever’s had the most there.' : ''}
+            </div>
+            {legend.length > 0 && <Legend items={legend} />}
+          </>
+        )}
+      </div>
       <div className="spread" style={{ flexWrap: 'wrap' }}>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           {replay.days > 1 && (

@@ -24,6 +24,9 @@ export function HomeScreen() {
         <button className="icon-btn" aria-label="Sync now" onClick={() => void syncNow()}>
           <Icon name="refresh" />
         </button>
+        <a className="icon-btn me-btn" href="#/me" aria-label="Me">
+          <Avatar profile={view.me ? view.profile[view.me] : undefined} size="sm" />
+        </a>
       </Topbar>
 
       {!s ? (

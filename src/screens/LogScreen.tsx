@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BeerPicker, choiceAbv, choiceStyle, fromListItem, type BeerChoice, type Prefill } from '../components/BeerPicker';
 import { CameraView } from '../components/CameraView';
-import { Banner, Confirm, Topbar, useSignedUrl } from '../components/common';
+import { Banner, Confirm, Sheet, Topbar, useSignedUrl } from '../components/common';
 import { Icon } from '../components/Icon';
 import {
   candidateChoice,
@@ -20,6 +20,7 @@ import { clockTime, money } from '../lib/format';
 import { useAllLists, useLocal } from '../lib/hooks';
 import { inAppCamera } from '../lib/camera';
 import { compressPhoto, type Compressed } from '../lib/photos';
+import { RATINGS, ratingWords } from '../lib/ratings';
 import { back, replace, useRoute } from '../lib/router';
 import { starterList } from '../lib/starter';
 import { computeStats, currentSeason, INELIGIBLE_TEXT, previewLog, ruleCheck } from '../lib/stats';
@@ -149,6 +150,7 @@ export function LogScreen({ editId }: { editId?: string }) {
   const [photoBusy, setPhotoBusy] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [camera, setCamera] = useState(false);
+  const [rateHelp, setRateHelp] = useState(false);
   const cameraRef = useRef<HTMLInputElement>(null);
   const libraryRef = useRef<HTMLInputElement>(null);
   const preview = useMemo(() => (photo ? URL.createObjectURL(photo.photo) : null), [photo]);
@@ -507,15 +509,22 @@ export function LogScreen({ editId }: { editId?: string }) {
         <section>
           <div className="spread" style={{ marginBottom: 8 }}>
             <h2>Rating</h2>
-            <span className="muted small">1 = drain pour · 10 = perfect</span>
+            <button className="table-toggle help-btn" onClick={() => setRateHelp(true)}>
+              <Icon name="info" size={16} />
+              How we rate
+            </button>
           </div>
           <div className="rating" role="group" aria-label="Rating out of 10">
-            {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
+            {RATINGS.map((n) => (
               <button key={n} className="rate" aria-pressed={form.rating === n} onClick={() => set({ rating: n })}>
                 {n}
               </button>
             ))}
           </div>
+          {/* the group's words for the number picked, so a 7 means the same to everyone */}
+          <p className="rate-words" aria-live="polite">
+            {form.rating ? `${form.rating} – ${ratingWords(form.rating)}` : ''}
+          </p>
         </section>
 
         {/* measure */}
@@ -679,6 +688,7 @@ export function LogScreen({ editId }: { editId?: string }) {
           onClose={() => setPlaceOpen(false)}
         />
       )}
+      {rateHelp && <RatingGuide picked={form.rating} onClose={() => setRateHelp(false)} />}
       {confirmDelete && (
         <Confirm
           title="Delete this log?"
@@ -700,5 +710,24 @@ export function LogScreen({ editId }: { editId?: string }) {
         />
       )}
     </>
+  );
+}
+
+/** The group's rating scale, all ten, with the number picked so far marked. */
+function RatingGuide({ picked, onClose }: { picked: number | null; onClose: () => void }) {
+  return (
+    <Sheet title="How we rate" onClose={onClose}>
+      <p className="muted small" style={{ margin: '0 0 12px' }}>
+        The group’s scale, so a 7 means the same to everyone.
+      </p>
+      <ol className="rate-guide">
+        {RATINGS.map((n) => (
+          <li key={n} aria-current={picked === n ? 'true' : undefined}>
+            <span className="rate-num">{n}</span>
+            {ratingWords(n)}
+          </li>
+        ))}
+      </ol>
+    </Sheet>
   );
 }

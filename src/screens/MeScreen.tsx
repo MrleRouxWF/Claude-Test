@@ -4,6 +4,7 @@ import { Icon } from '../components/Icon';
 import { download, logsCsv } from '../lib/csv';
 import { int, plural, timeAgo } from '../lib/format';
 import { changePassword } from '../lib/session';
+import { back } from '../lib/router';
 import { setTheme, toast, useApp, useView, type Theme } from '../lib/store';
 import { discardPending, errorText, pull, pullLists, retryFailed, signOutEverywhere, updateProfile, updateSettings } from '../lib/sync';
 import { addDays, calendarDayKey, localParts } from '../lib/time';
@@ -33,7 +34,7 @@ export function MeScreen() {
 
   return (
     <>
-      <Topbar title="Me" />
+      <Topbar title="Me" back={() => back('/')} />
       <div className="stack" style={{ gap: 14 }}>
         {me && <ProfileCard key={me.updated_at} />}
 

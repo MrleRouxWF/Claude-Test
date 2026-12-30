@@ -415,6 +415,9 @@ h3 {
   width: 24px;
   height: 24px;
 }
+.me-btn {
+  text-decoration: none;
+}
 label.field {
   display: flex;
   flex-direction: column;
@@ -778,6 +781,53 @@ textarea.input {
   color: var(--ink);
 }
 .rate[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: transparent;
+}
+/* the group's words for the number picked; the line is kept free, so nothing below jumps */
+.rate-words {
+  margin: 8px 2px 0;
+  min-height: 1.45em;
+  font-size: 15px;
+  color: var(--ink-2);
+}
+.help-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.rate-guide {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+.rate-guide li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px;
+  border-radius: 10px;
+  font-size: 16px;
+}
+.rate-guide li[aria-current='true'] {
+  background: var(--surface-2);
+  font-weight: 600;
+}
+.rate-num {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  font-weight: 700;
+}
+.rate-guide li[aria-current='true'] .rate-num {
   background: var(--accent);
   color: var(--on-accent);
   border-color: transparent;
@@ -1221,21 +1271,94 @@ code {
   margin: 0;
 }
 
-/* ---- the map: the places as stars over OpenStreetMap's streets (drawn by Leaflet) */
+/* ---- the map tab: the places as stars over OpenStreetMap's streets (drawn by Leaflet).
+   It fills the screen between the top and the tab bar, so the page never scrolls under a finger
+   on the map: the controls and the words take what they need, the map the rest. */
+.app.fill {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: calc(var(--nav-h) + var(--safe-b) + 12px);
+}
+.map-page,
+.map-body,
+.map-fill {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.map-page > .topbar {
+  margin-bottom: 0;
+}
+.segmented.compact {
+  flex: none;
+}
+.segmented.compact button {
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+/* one row that scrolls sideways, edge to edge, rather than wrapping onto more */
+.chips.scroll {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  margin: 0 -14px;
+  padding: 0 14px;
+  scrollbar-width: none;
+}
+.chips.scroll::-webkit-scrollbar {
+  display: none;
+}
+.chips.scroll > * {
+  flex: none;
+  white-space: nowrap;
+}
+.mode-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.mode-row .segmented {
+  flex: 1;
+}
+.mode-row.end {
+  justify-content: flex-end;
+}
+.map-fill .constellation {
+  flex: 1;
+  min-height: 240px;
+  margin-top: 0;
+}
+.map-key {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 72px; /* room for the longest (three lines and a legend), so the map keeps its size from view to view */
+}
+.map-key .legend {
+  margin: 0;
+}
+.map-note {
+  margin: 0 4px;
+}
 .star-map {
-  height: min(60vh, 480px); /* leaves page above or below it to scroll by */
-  min-height: 280px;
+  position: absolute;
+  inset: 0;
   border-radius: 12px;
   overflow: hidden;
   isolation: isolate; /* keeps Leaflet's layers under the tab bar and sheets */
   background: var(--surface-2);
 }
-.star-map.map-wait {
+.map-wait {
+  flex: 1;
+  min-height: 240px;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 16px;
   text-align: center;
+  border-radius: 12px;
+  background: var(--surface-2);
 }
 .star-map.leaflet-container {
   font: inherit;
@@ -1334,24 +1457,6 @@ code {
   fill: none;
   stroke: var(--ink);
   stroke-width: 1.5px;
-}
-.map-hint {
-  position: absolute;
-  inset: 0;
-  z-index: 5;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 12px;
-  background: rgba(0, 0, 0, 0.5);
-  color: #fff;
-  font-weight: 600;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.2s;
-}
-.map-hint.on {
-  opacity: 1;
 }
 /* Leaflet's own controls, in the app's colours (its styles load after the app's, hence two classes) */
 .star-map.leaflet-container .leaflet-control-attribution {

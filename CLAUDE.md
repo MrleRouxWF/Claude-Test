@@ -77,6 +77,8 @@ tested whatever the date.
   the nine families (the charts use them); cider is anything in the cider family (`isCider`). A phone on an older
   version shows a style it doesn’t know as no style in the form (the value is kept) and charts it under Strong &
   specialty until it reloads.
+- **Ratings** are whole numbers 1–10 (`logs.rating`). The words for each (`src/lib/ratings.ts`) are the group’s own
+  scale, agreed in their chat: keep them as written (only the apostrophes curly), and change them only when asked.
 - **Pub auto-pick only when confident** (`rankCandidates`): within reach, and a clear margin over the runner-up, or
   you’re still where your last log was. Never override a place the user chose. Only for a beer from the last 4 hours
   (`beerIsRecent`): setting the time further back clears an automatic pick, and the sheet asks “Where were you?”.
@@ -129,7 +131,8 @@ tested whatever the date.
   video frame on screen, and stops the camera as soon as a photo is taken, while the page is hidden and on close.
   *Camera app* falls back to the file inputs, which stay in the DOM (the e2e run sets files on them directly). Photos
   and barcode scans share it. The e2e run uses Chromium’s fake camera (`--use-fake-device-for-media-stream`).
-- **The map screen** (`src/lib/map.ts`, `src/screens/MapScreen.tsx`, `#/map`, linked from Stats → Places) draws only
+- **The map screen** (`src/lib/map.ts`, `src/screens/MapScreen.tsx`, `#/map`, its own tab in the bar, also linked from
+  Stats → Places; Me has no tab, it opens from the avatar at the top of Home) draws only
   places with a position, from the same in-season logs as the stats; Home has no position by design and is never
   drawn, and the screen says how many pints’ worth it leaves out (Home, no place). Areas are places chained within
   `AREA_KM` (25 km), named by the town most of their pints were in (`townOf`, the end of the OSM address). A *night*
@@ -146,7 +149,9 @@ tested whatever the date.
   keep `referrerPolicy: 'strict-origin-when-cross-origin'` on the tile layer, because `public/_headers` sends no
   Referer anywhere and the tile servers refuse requests without one. Don’t cache tiles in the service worker or
   prefetch them (the policy bans bulk downloading). With no tiles (hidden, or none loaded) the container gets `.sky`.
-  On touch screens (`pointer: coarse`) one-finger dragging is off so the page scrolls; two fingers pan and zoom.
+  The tab fills the screen (`.app.fill`: a flex column the map takes the rest of, `.star-map` absolutely placed in it,
+  a `ResizeObserver` telling Leaflet), so the page never scrolls under the map and one finger drags it; keep it that
+  way, or dragging fights the page again (the e2e run drags it with one finger and checks the page didn’t scroll).
   The e2e run serves stand-in tiles for `tile.openstreetmap.org` and checks the Referer it gets.
 - **Migrations:** `0001_init.sql` to `0004_link_typed_places.sql` are live; never edit them. Add `0005_….sql` etc.
   (change a function they define by redefining it in the new file, as 0004 does), test locally, apply it (setup
