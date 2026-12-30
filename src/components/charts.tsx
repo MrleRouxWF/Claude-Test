@@ -18,7 +18,7 @@ export interface TableDef {
   rows: Array<Array<string | number>>;
 }
 
-function useWidth<T extends HTMLElement>(): [RefObject<T | null>, number] {
+export function useWidth<T extends HTMLElement>(): [RefObject<T | null>, number] {
   const ref = useRef<T>(null);
   const [w, setW] = useState(0);
   useLayoutEffect(() => {
@@ -43,14 +43,14 @@ export function niceTicks(max: number, count = 4): { top: number; step: number }
 
 const tickText = (v: number, top: number) => (top >= 10_000 ? compact(v) : int(v));
 
-interface Tip {
+export interface Tip {
   x: number;
   y: number;
   content: ReactNode;
 }
 
 /** One tooltip per chart, positioned inside the chart box and kept on screen. */
-function useTip(box: RefObject<HTMLElement | null>) {
+export function useTip(box: RefObject<HTMLElement | null>) {
   const [tip, setTip] = useState<Tip | null>(null);
   useEffect(() => {
     if (!tip) return;
@@ -63,7 +63,7 @@ function useTip(box: RefObject<HTMLElement | null>) {
   return { tip, show: (x: number, y: number, content: ReactNode) => setTip({ x, y, content }), hide: () => setTip(null) };
 }
 
-function TipBox({ tip, width }: { tip: Tip | null; width: number }) {
+export function TipBox({ tip, width }: { tip: Tip | null; width: number }) {
   if (!tip) return null;
   const half = 80;
   const left = Math.min(Math.max(tip.x, half), Math.max(half, width - half));
