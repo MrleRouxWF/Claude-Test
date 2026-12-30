@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { readBarcode } from '../lib/barcode';
+import { inAppCamera } from '../lib/camera';
 import { beerLine } from '../lib/format';
 import { breweryNames, checkDuplicates, searchBeers } from '../lib/fuzzy';
 import { beerKey } from '../lib/normalize';
@@ -10,6 +11,7 @@ import type { Stats } from '../lib/stats';
 import { ALL_STYLES, STYLE_FAMILIES } from '../lib/styles';
 import type { Beer, BeerList, ListItem } from '../lib/types';
 import { uuid } from '../lib/uuid';
+import { CameraView } from './CameraView';
 import { Banner } from './common';
 import { Icon } from './Icon';
 
@@ -102,6 +104,7 @@ export function BeerPicker({ value, onChange, beers, stats, me, nearby, lists = 
   const [off, setOff] = useState<OffSearch | null>(null);
   const [scan, setScan] = useState<Scan | null>(null);
   const scanRef = useRef<HTMLInputElement>(null);
+  const [camera, setCamera] = useState(false);
   const searchAbort = useRef<AbortController | null>(null);
   const scanAbort = useRef<AbortController | null>(null);
   useEffect(
@@ -164,7 +167,10 @@ export function BeerPicker({ value, onChange, beers, stats, me, nearby, lists = 
   async function onScan(input: HTMLInputElement) {
     const file = input.files?.[0];
     input.value = '';
-    if (!file) return;
+    if (file) await scanPhoto(file);
+  }
+
+  async function scanPhoto(file: Blob) {
     scanAbort.current?.abort();
     const ctrl = (scanAbort.current = new AbortController());
     const signal = ctrl.signal;
@@ -256,10 +262,24 @@ export function BeerPicker({ value, onChange, beers, stats, me, nearby, lists = 
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
-        <button className="btn" aria-label="Scan a barcode" title="Scan a barcode" onClick={() => scanRef.current?.click()} disabled={scan?.state === 'reading' || scan?.state === 'looking'}>
+        <button className="btn" aria-label="Scan a barcode" title="Scan a barcode" onClick={() => (inAppCamera() ? setCamera(true) : scanRef.current?.click())} disabled={scan?.state === 'reading' || scan?.state === 'looking'}>
           <Icon name="barcode" />
         </button>
         <input ref={scanRef} data-barcode type="file" accept="image/*" capture="environment" hidden onChange={(e) => void onScan(e.currentTarget)} />
+        {camera && (
+          <CameraView
+            hint="Get close, with the barcode flat and sharp."
+            onTaken={(file) => {
+              setCamera(false);
+              void scanPhoto(file);
+            }}
+            onCameraApp={() => {
+              setCamera(false);
+              scanRef.current?.click();
+            }}
+            onClose={() => setCamera(false)}
+          />
+        )}
       </div>
       {scan && (
         <div style={{ marginTop: 8 }}>

@@ -87,7 +87,7 @@ export function Lightbox({ path, local, onClose }: { path?: string | null; local
   );
 }
 
-function useEscape(onClose: () => void) {
+export function useEscape(onClose: () => void) {
   const ref = useRef(onClose);
   ref.current = onClose;
   useEffect(() => {

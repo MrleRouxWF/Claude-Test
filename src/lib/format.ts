@@ -8,6 +8,17 @@ export const int = (n: number) => nf0.format(n);
 export const dec1 = (n: number) => nf1.format(n);
 export const money = (pence: number) => gbp.format(pence / 100);
 
+/** Pints’ worth: one decimal place below 100 (a third is 0.3, “2” not “2.0”), whole pints from 100. */
+export function pints(n: number): string {
+  return Math.abs(n) < 99.95 ? dec1(n).replace(/\.0$/, '') : nf0.format(n);
+}
+
+/** “1 pint”, “0.5 pints”, “30.8 pints”. */
+export function pintsText(n: number): string {
+  const t = pints(n);
+  return `${t} ${t === '1' ? 'pint' : 'pints'}`;
+}
+
 export function compact(n: number): string {
   if (Math.abs(n) < 10_000) return nf0.format(n);
   if (Math.abs(n) < 1_000_000) return `${dec1(n / 1000).replace(/\.0$/, '')}K`;

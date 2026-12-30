@@ -206,12 +206,14 @@ export function Columns({
   height = 170,
   xTick,
   unit = '',
+  format = int,
 }: {
   data: ColumnDatum[];
   series: SeriesDef[];
   height?: number;
   xTick: (i: number) => string | null;
   unit?: string;
+  format?: (n: number) => string;
 }) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const { tip, show, hide } = useTip(ref);
@@ -232,8 +234,8 @@ export function Columns({
     const d = data[i];
     const rows = series
       .filter((s) => series.length === 1 || (d.values[s.key] ?? 0) > 0)
-      .map((s) => ({ label: series.length === 1 ? unit || s.label : s.label, value: int(d.values[s.key] ?? 0), color: series.length > 1 ? s.color : undefined }));
-    return <TipRows title={d.label} rows={rows} total={series.length > 1 ? int(totals[i]) : undefined} />;
+      .map((s) => ({ label: series.length === 1 ? unit || s.label : s.label, value: format(d.values[s.key] ?? 0), color: series.length > 1 ? s.color : undefined }));
+    return <TipRows title={d.label} rows={rows} total={series.length > 1 ? format(totals[i]) : undefined} />;
   };
   const onMark = (i: number) => {
     setActive(i);
@@ -287,7 +289,7 @@ export function Columns({
           })}
           {maxTotal > 0 && (
             <text className="label-strong" x={m.l + maxI * band + band / 2} y={y(maxTotal) - 5} textAnchor="middle">
-              {int(maxTotal)}
+              {format(maxTotal)}
             </text>
           )}
           {data.map((d, i) => {
@@ -307,7 +309,7 @@ export function Columns({
               width={Math.max(band, 1)}
               height={ph}
               tabIndex={focusable ? 0 : undefined}
-              aria-label={focusable ? `${d.label}: ${int(totals[i])}` : undefined}
+              aria-label={focusable ? `${d.label}: ${format(totals[i])}` : undefined}
               onPointerEnter={() => onMark(i)}
               onPointerDown={() => onMark(i)}
               onFocus={() => onMark(i)}
@@ -438,9 +440,9 @@ export function seqColor(v: number, max: number): string {
   return `var(--seq-${Math.min(SEQ_STEPS, Math.max(1, Math.ceil((v / max) * SEQ_STEPS)))})`;
 }
 
-export function SeqLegend({ max, unit }: { max: number; unit: string }) {
+export function SeqLegend({ max, unit, format = int }: { max: number; unit: string; format?: (n: number) => string }) {
   return (
-    <div className="legend" aria-label={`Lighter to darker: 0 to ${max} ${unit}`}>
+    <div className="legend" aria-label={`Lighter to darker: 0 to ${format(max)} ${unit}`}>
       <span>0</span>
       <span style={{ gap: 2 }}>
         {Array.from({ length: SEQ_STEPS }, (_, i) => (
@@ -448,7 +450,7 @@ export function SeqLegend({ max, unit }: { max: number; unit: string }) {
         ))}
       </span>
       <span>
-        {int(max)} {unit}
+        {format(max)} {unit}
       </span>
     </div>
   );
@@ -462,6 +464,7 @@ export function Heatmap({
   colTick,
   cellTitle,
   unit,
+  format = int,
 }: {
   rows: string[];
   cols: string[];
@@ -469,6 +472,7 @@ export function Heatmap({
   colTick: (c: number) => string | null;
   cellTitle: (r: number, c: number) => string;
   unit: string;
+  format?: (n: number) => string;
 }) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const { tip, show, hide } = useTip(ref);
@@ -479,7 +483,7 @@ export function Heatmap({
   const max = Math.max(0, ...values.flat());
   return (
     <>
-      <SeqLegend max={max} unit={unit} />
+      <SeqLegend max={max} unit={unit} format={format} />
       <div className="chart" ref={ref} onPointerLeave={hide}>
         {width > 0 && (
           <svg height={height} role="img" aria-label="Heatmap; open the table for the values">
@@ -500,7 +504,7 @@ export function Heatmap({
               row.map((v, ci) => {
                 const cx = m.l + ci * (cell + gap);
                 const cy = m.t + ri * (cell + gap);
-                const open = () => show(cx + cell / 2, cy, <TipRows title={cellTitle(ri, ci)} rows={[{ label: unit, value: int(v) }]} />);
+                const open = () => show(cx + cell / 2, cy, <TipRows title={cellTitle(ri, ci)} rows={[{ label: unit, value: format(v) }]} />);
                 return (
                   <rect
                     key={`${ri}-${ci}`}
@@ -531,11 +535,13 @@ export function CalendarHeat({
   values,
   dayTitle,
   unit,
+  format = int,
 }: {
   days: string[]; // consecutive day keys, starting on any weekday
   values: Map<string, number>;
   dayTitle: (key: string) => string;
   unit: string;
+  format?: (n: number) => string;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const [tipState, setTipState] = useState<Tip | null>(null);
@@ -572,7 +578,7 @@ export function CalendarHeat({
 
   return (
     <>
-      <SeqLegend max={max} unit={unit} />
+      <SeqLegend max={max} unit={unit} format={format} />
       <div className="chart" style={{ position: 'relative' }} onPointerLeave={() => setTipState(null)}>
         <div ref={scroller} style={{ overflowX: 'auto', paddingBottom: 4 }}>
           <svg width={width} height={height} role="img" aria-label="Calendar heatmap; open the table for the values" style={{ width }}>
@@ -596,7 +602,7 @@ export function CalendarHeat({
               const cy = m.t + r * (cell + gap);
               const open = () => {
                 const sl = scroller.current?.scrollLeft ?? 0;
-                setTipState({ x: cx - sl + cell / 2, y: cy, content: <TipRows title={dayTitle(d)} rows={[{ label: unit, value: int(v) }]} /> });
+                setTipState({ x: cx - sl + cell / 2, y: cy, content: <TipRows title={dayTitle(d)} rows={[{ label: unit, value: format(v) }]} /> });
               };
               return (
                 <rect

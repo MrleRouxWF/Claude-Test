@@ -3,7 +3,7 @@ import { Banner, Empty, Sheet, Topbar } from '../components/common';
 import { Icon } from '../components/Icon';
 import { LogCard } from '../components/LogCard';
 import { KIND_LABEL } from '../components/PlacePicker';
-import { dec1, int } from '../lib/format';
+import { dec1, int, pints } from '../lib/format';
 import { useNow, useStats } from '../lib/hooks';
 import { back } from '../lib/router';
 import { getState, toast } from '../lib/store';
@@ -41,7 +41,7 @@ export function PlaceScreen({ id }: { id: string }) {
           <div className="muted">{[KIND_LABEL[venue.kind], venue.address].filter(Boolean).join(' · ')}</div>
           {stat && (
             <div className="tiles">
-              <Tile label="Drinks" value={int(stat.drinks)} />
+              <Tile label="Pints’ worth" value={pints(stat.pints)} />
               <Tile label="New beers" value={int(stat.uniques)} />
               <Tile label="Avg rating" value={dec1(stat.avgRating)} />
             </div>

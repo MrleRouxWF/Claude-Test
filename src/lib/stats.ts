@@ -2,7 +2,8 @@
 // data (plus logs still uploading), so the same inputs always give the same
 // leaderboard on every phone.
 import { breweryKey } from './normalize';
-import { isAlcoholFree, isCider, styleFamily, units } from './styles';
+import { pintsText } from './format';
+import { isAlcoholFree, isCider, PINT_ML, styleFamily, units } from './styles';
 import { addDays, beerDayKey, calendarDayKey, dayOfWeek, daysBetween, localParts, weekStart } from './time';
 import type { Beer, Log, Profile, Settings, Venue } from './types';
 
@@ -46,11 +47,13 @@ export interface Enriched {
   eligible: boolean;
   reason: Ineligible | null;
   units: number;
+  pints: number; // pints’ worth: volume ÷ 568 ml
 }
 
 export interface PersonStats {
   profile: Profile;
-  drinks: number;
+  drinks: number; // logs
+  pints: number; // pints’ worth
   uniques: number;
   firstFinds: number;
   exclusives: number;
@@ -92,6 +95,7 @@ export interface Pace {
 export interface VenueStat {
   venue: Venue;
   drinks: number;
+  pints: number;
   uniques: number;
   avgRating: number;
   days: number;
@@ -110,6 +114,7 @@ export interface Stats {
   cumulative: Array<{ day: string; value: number }>;
   dayLabels: string[];
   weekly: Array<{ week: string; byPerson: Record<string, number> }>;
+  // pints’ worth by beer day of the week, clock hour and day, per person or for everyone
   dow: Array<Record<string, number>>;
   hours: Array<Record<string, number>>;
   dowHour: number[][];
@@ -117,7 +122,7 @@ export interface Stats {
   families: Array<{ family: string; uniques: number; avgScore: number | null }>;
   beerScores: BeerScore[];
   venues: VenueStat[];
-  breweries: Array<{ brewery: string; uniques: number; drinks: number; avgScore: number | null }>;
+  breweries: Array<{ brewery: string; uniques: number; drinks: number; pints: number; avgScore: number | null }>;
   abvBins: Array<{ label: string; short: string; count: number }>;
   totalUnits: number;
   totalSpend: number;
@@ -166,6 +171,7 @@ export function enrich(input: StatsInput): Enriched[] {
       eligible: reason === null,
       reason,
       units: units(log.volume_ml, beer.abv),
+      pints: log.volume_ml / PINT_ML,
     });
   }
   out.sort(
@@ -268,6 +274,7 @@ export function computeStats(input: StatsInput): Stats {
     return {
       profile,
       drinks: mine.length,
+      pints: mine.reduce((sum, e) => sum + e.pints, 0),
       uniques: beersHad.size,
       firstFinds: [...firstFind.values()].filter((e) => e.log.user_id === profile.id).length,
       exclusives: [...beersHad].filter((b) => drinkersOf.get(b)?.size === 1).length,
@@ -283,7 +290,7 @@ export function computeStats(input: StatsInput): Stats {
     };
   });
   // first finds add up to the group total, so they rank the leaderboard
-  people.sort((a, b) => b.firstFinds - a.firstFinds || b.uniques - a.uniques || b.drinks - a.drinks);
+  people.sort((a, b) => b.firstFinds - a.firstFinds || b.uniques - a.uniques || b.pints - a.pints);
 
   // ---- pace and the cumulative line
   let pace: Pace | null = null;
@@ -359,10 +366,10 @@ export function computeStats(input: StatsInput): Stats {
   const calendar = new Map<string, number>();
   for (const e of enriched) {
     const u = e.log.user_id;
-    dow[e.dow][u] = (dow[e.dow][u] ?? 0) + 1;
-    hours[e.hour][u] = (hours[e.hour][u] ?? 0) + 1;
-    dowHour[e.dow][e.hour] += 1;
-    calendar.set(e.dayKey, (calendar.get(e.dayKey) ?? 0) + 1);
+    dow[e.dow][u] = (dow[e.dow][u] ?? 0) + e.pints;
+    hours[e.hour][u] = (hours[e.hour][u] ?? 0) + e.pints;
+    dowHour[e.dow][e.hour] += e.pints;
+    calendar.set(e.dayKey, (calendar.get(e.dayKey) ?? 0) + e.pints);
   }
 
   // ---- styles, breweries, venues
@@ -379,11 +386,12 @@ export function computeStats(input: StatsInput): Stats {
     }))
     .sort((a, b) => b.uniques - a.uniques);
 
-  const brewMap = new Map<string, { brewery: string; ids: Set<string>; drinks: number }>();
+  const brewMap = new Map<string, { brewery: string; ids: Set<string>; drinks: number; pints: number }>();
   for (const e of enriched) {
     const k = breweryKey(e.beer.brewery);
-    const row = brewMap.get(k) ?? { brewery: e.beer.brewery, ids: new Set<string>(), drinks: 0 };
+    const row = brewMap.get(k) ?? { brewery: e.beer.brewery, ids: new Set<string>(), drinks: 0, pints: 0 };
     row.drinks += 1;
+    row.pints += e.pints;
     if (firstFind.has(e.beer.id)) row.ids.add(e.beer.id);
     brewMap.set(k, row);
   }
@@ -392,15 +400,17 @@ export function computeStats(input: StatsInput): Stats {
       brewery: b.brewery,
       uniques: b.ids.size,
       drinks: b.drinks,
+      pints: b.pints,
       avgScore: mean([...b.ids].map((id) => scoreOf.get(id)).filter((x): x is number => x != null)),
     }))
-    .sort((a, b) => b.uniques - a.uniques || b.drinks - a.drinks);
+    .sort((a, b) => b.uniques - a.uniques || b.pints - a.pints);
 
-  const venueMap = new Map<string, { drinks: number; ratings: number[]; days: Set<string>; last: string; uniques: number }>();
+  const venueMap = new Map<string, { drinks: number; pints: number; ratings: number[]; days: Set<string>; last: string; uniques: number }>();
   for (const e of enriched) {
     if (!e.log.venue_id) continue;
-    const row = venueMap.get(e.log.venue_id) ?? { drinks: 0, ratings: [], days: new Set<string>(), last: '', uniques: 0 };
+    const row = venueMap.get(e.log.venue_id) ?? { drinks: 0, pints: 0, ratings: [], days: new Set<string>(), last: '', uniques: 0 };
     row.drinks += 1;
+    row.pints += e.pints;
     row.ratings.push(e.log.rating);
     row.days.add(e.dayKey);
     if (e.log.drunk_at > row.last) row.last = e.log.drunk_at;
@@ -414,9 +424,9 @@ export function computeStats(input: StatsInput): Stats {
   for (const [id, r] of venueMap) {
     const venue = input.venues[id];
     if (!venue) continue;
-    venues.push({ venue, drinks: r.drinks, uniques: r.uniques, avgRating: mean(r.ratings)!, days: r.days.size, lastVisit: r.last });
+    venues.push({ venue, drinks: r.drinks, pints: r.pints, uniques: r.uniques, avgRating: mean(r.ratings)!, days: r.days.size, lastVisit: r.last });
   }
-  venues.sort((a, b) => b.drinks - a.drinks || b.uniques - a.uniques);
+  venues.sort((a, b) => b.pints - a.pints || b.uniques - a.uniques);
 
   // ---- strength
   // `short` labels the axis (a column is ~35 px wide on a phone); `label` is
@@ -443,7 +453,7 @@ export function computeStats(input: StatsInput): Stats {
   const totalUnits = enriched.reduce((sum, e) => sum + e.units, 0);
   const priced = enriched.filter((e) => e.log.price_pence != null);
   const totalSpend = priced.reduce((sum, e) => sum + (e.log.price_pence ?? 0), 0);
-  const pricedPints = priced.reduce((sum, e) => sum + e.log.volume_ml / 568, 0);
+  const pricedPints = priced.reduce((sum, e) => sum + e.pints, 0);
   const facts = funFacts({ enriched, firstFind, profiles, beerScores, venues, priced, findsByDay });
 
   return {
@@ -490,26 +500,31 @@ function funFacts(x: {
     return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
   };
 
+  // Sums are in ml (whole numbers), so “more than a pint” is exact.
   const session = new Map<string, number>();
   for (const e of x.enriched) {
     const k = `${e.log.user_id}|${e.dayKey}`;
-    session.set(k, (session.get(k) ?? 0) + 1);
+    session.set(k, (session.get(k) ?? 0) + e.log.volume_ml);
   }
   const big = [...session.entries()].sort((a, b) => b[1] - a[1])[0];
-  if (big && big[1] > 1) {
+  if (big && big[1] > PINT_ML) {
     const [uid, day] = big[0].split('|');
-    facts.push({ label: 'Biggest session', value: `${big[1]} drinks`, detail: `${name(uid)}, ${dayLabel(day)}` });
+    facts.push({ label: 'Biggest session', value: pintsText(big[1] / PINT_ML), detail: `${name(uid)}, ${dayLabel(day)}` });
   }
 
   const bestDay = [...x.findsByDay.entries()].sort((a, b) => b[1] - a[1])[0];
   if (bestDay && bestDay[1] > 1) facts.push({ label: 'Best day for new beers', value: `${bestDay[1]} new`, detail: dayLabel(bestDay[0]) });
 
-  const counts = new Map<string, { n: number; e: Enriched }>();
-  for (const e of x.enriched) counts.set(e.beer.id, { n: (counts.get(e.beer.id)?.n ?? 0) + 1, e });
-  const loyal = [...counts.values()].sort((a, b) => b.n - a.n)[0];
-  if (loyal && loyal.n > 1) facts.push({ label: 'Most drunk beer', value: loyal.e.beer.name, detail: `${loyal.n} times` });
+  // the most drunk of the beers had more than once
+  const counts = new Map<string, { n: number; ml: number; e: Enriched }>();
+  for (const e of x.enriched) {
+    const c = counts.get(e.beer.id);
+    counts.set(e.beer.id, { n: (c?.n ?? 0) + 1, ml: (c?.ml ?? 0) + e.log.volume_ml, e });
+  }
+  const loyal = [...counts.values()].filter((c) => c.n > 1).sort((a, b) => b.ml - a.ml || b.n - a.n)[0];
+  if (loyal) facts.push({ label: 'Most drunk beer', value: loyal.e.beer.name, detail: pintsText(loyal.ml / PINT_ML) });
 
-  if (x.venues[0]) facts.push({ label: 'Second home', value: x.venues[0].venue.name, detail: `${x.venues[0].drinks} ${x.venues[0].drinks === 1 ? 'drink' : 'drinks'}` });
+  if (x.venues[0]) facts.push({ label: 'Second home', value: x.venues[0].venue.name, detail: pintsText(x.venues[0].pints) });
 
   const daytime = x.enriched
     .filter((e) => e.hour >= 4)
@@ -526,8 +541,9 @@ function funFacts(x: {
   if (strongest) facts.push({ label: 'Strongest beer', value: `${strongest.beer.abv!.toFixed(1)}%`, detail: strongest.beer.name });
 
   if (x.enriched.length >= 10) {
-    const weekend = x.enriched.filter((e) => e.dow >= 4).length;
-    facts.push({ label: 'Fri–Sun share', value: `${Math.round((weekend / x.enriched.length) * 100)}%`, detail: 'of all drinks' });
+    const ml = (es: Enriched[]) => es.reduce((sum, e) => sum + e.log.volume_ml, 0);
+    const weekend = ml(x.enriched.filter((e) => e.dow >= 4));
+    facts.push({ label: 'Fri–Sun share', value: `${Math.round((weekend / ml(x.enriched)) * 100)}%`, detail: 'of all pints' });
   }
 
   const days = [...x.findsByDay.keys()].sort();
@@ -544,7 +560,7 @@ function funFacts(x: {
 
   const pricey = [...x.priced].sort((a, b) => b.log.price_pence! / b.log.volume_ml - a.log.price_pence! / a.log.volume_ml)[0];
   if (pricey) {
-    const perPint = (pricey.log.price_pence! / pricey.log.volume_ml) * 568;
+    const perPint = (pricey.log.price_pence! / pricey.log.volume_ml) * PINT_ML;
     facts.push({ label: 'Priciest pour', value: `£${(perPint / 100).toFixed(2)}/pint`, detail: pricey.beer.name });
   }
   return facts;
@@ -573,5 +589,5 @@ export function previewLog(opts: {
       : { kind: 'group', number: n, text: `New for the group: beer #${n}!` };
   }
   if (!iHad) return { kind: 'personal', text: 'New for you (the group already has it)' };
-  return { kind: 'repeat', text: 'A repeat: counts toward total drinks' };
+  return { kind: 'repeat', text: 'A repeat: adds to your pints’ worth' };
 }

@@ -23,6 +23,12 @@ export function migrationSql(only?: string[]): string[] {
     .map((f) => readFileSync(join(dir, f), 'utf8'));
 }
 
+// The migration starts the challenge on 1 January 2027. Test databases start it a
+// month from today instead, so the practice run (and rules that can still change)
+// is what the tests see, whatever the date they run on.
+export const START_IN_A_MONTH = `update public.settings
+  set starts_at = date_trunc('day', now()) + interval '30 days', ends_at = date_trunc('day', now()) + interval '30 days 1 year'`;
+
 /** `migrations`: all of them (true), none (false), or just the files named. */
 export async function createTestDb({ migrations = true as boolean | string[] } = {}): Promise<{
   pool: pg.Pool;
@@ -39,7 +45,10 @@ export async function createTestDb({ migrations = true as boolean | string[] } =
   const setup = new pg.Client({ connectionString: url });
   await setup.connect();
   await setup.query(readFileSync(join(root, 'supabase', 'tests', 'local_stub.sql'), 'utf8'));
-  if (migrations) for (const sql of migrationSql(migrations === true ? undefined : migrations)) await setup.query(sql);
+  if (migrations) {
+    for (const sql of migrationSql(migrations === true ? undefined : migrations)) await setup.query(sql);
+    await setup.query(START_IN_A_MONTH);
+  }
   await setup.end();
 
   const pool = new pg.Pool({ connectionString: url, max: 4 });

@@ -32,6 +32,11 @@ async function createDb(adminUrl) {
   await c.query(readFileSync(join(root, 'supabase', 'tests', 'local_stub.sql'), 'utf8'));
   const dir = join(root, 'supabase', 'migrations');
   for (const f of readdirSync(dir).filter((x) => x.endsWith('.sql')).sort()) await c.query(readFileSync(join(dir, f), 'utf8'));
+  // The migration starts the challenge on 1 January 2027; here it starts a month
+  // from today, so the practice run is what the e2e run (and `npm run dev`) sees
+  // whatever the date.
+  await c.query(`update public.settings
+    set starts_at = date_trunc('day', now()) + interval '30 days', ends_at = date_trunc('day', now()) + interval '30 days 1 year'`);
   await c.end();
   return {
     url,

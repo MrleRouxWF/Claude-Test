@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Avatar, Banner, Empty, SyncDot, Topbar } from '../components/common';
 import { Icon } from '../components/Icon';
 import { LogCard } from '../components/LogCard';
-import { dec1, int, longDate, plural } from '../lib/format';
+import { dec1, int, longDate, pints, pintsText, plural } from '../lib/format';
 import { useNow, useStats } from '../lib/hooks';
 import type { Stats } from '../lib/stats';
 import { useApp } from '../lib/store';
@@ -76,7 +76,7 @@ export function HomeScreen() {
                     {p.profile.id === view.me ? ' (you)' : ''}
                   </span>
                   <span className="small muted">
-                    {int(p.uniques)} different · {plural(p.drinks, 'drink')}
+                    {int(p.uniques)} different · {pintsText(p.pints)}
                   </span>
                 </span>
                 <span className="score score-cap">
@@ -141,7 +141,7 @@ function Hero({ stats, settings, now }: { stats: Stats; settings: Settings; now:
         <div className="tiles">
           <Tile label="New today" value={int(newToday)} />
           <Tile label="New this week" value={int(newWeek)} />
-          <Tile label="Drinks" value={int(stats.enriched.length)} />
+          <Tile label="Pints’ worth" value={pints(stats.enriched.reduce((sum, e) => sum + e.pints, 0))} />
         </div>
       </section>
     );

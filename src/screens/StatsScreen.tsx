@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { BarList, CalendarHeat, ChartCard, Columns, Heatmap, PaceLine, TipRows, type ColumnDatum, type SeriesDef } from '../components/charts';
 import { Avatar, Empty, Topbar } from '../components/common';
-import { dayKeyLabel, dec1, int, money } from '../lib/format';
+import { dayKeyLabel, dec1, int, money, pints } from '../lib/format';
 import { useStats } from '../lib/hooks';
 import { currentSeason, type Season, type Stats } from '../lib/stats';
 import { DOW_LONG, DOW_SHORT } from '../lib/time';
@@ -53,8 +53,7 @@ export function StatsScreen() {
 
 function StatsBody({ stats, profiles, me }: { stats: Stats; profiles: Profile[]; me: string | null }) {
   const series = peopleSeries(profiles);
-  const pints = stats.enriched.reduce((sum, e) => sum + e.log.volume_ml, 0) / 568;
-  const counted = stats.enriched.filter((e) => e.eligible).length;
+  const totalPints = stats.enriched.reduce((sum, e) => sum + e.pints, 0);
 
   // ---- pace / cumulative
   const days = stats.season === 'challenge' ? stats.dayLabels.length : stats.cumulative.length;
@@ -87,10 +86,9 @@ function StatsBody({ stats, profiles, me }: { stats: Stats; profiles: Profile[];
 
   return (
     <div className="stack" style={{ gap: 14 }}>
-      <div className="tiles" style={{ marginTop: 0 }}>
+      <div className="tiles two" style={{ marginTop: 0 }}>
         <Tile label="Different beers" value={int(stats.groupUniques)} />
-        <Tile label="Drinks" value={int(stats.enriched.length)} sub={`${int(counted)} counted`} />
-        <Tile label="Pints’ worth" value={int(Math.round(pints))} />
+        <Tile label="Pints’ worth" value={pints(totalPints)} sub="a third counts as 0.3" />
       </div>
 
       <ChartCard
@@ -121,7 +119,7 @@ function StatsBody({ stats, profiles, me }: { stats: Stats; profiles: Profile[];
                 <th scope="col">Finds</th>
                 <th scope="col">Different</th>
                 <th scope="col">Only you</th>
-                <th scope="col">Drinks</th>
+                <th scope="col">Pints</th>
                 <th scope="col">Avg</th>
                 <th scope="col">Streak now / best</th>
                 <th scope="col">Units</th>
@@ -140,7 +138,7 @@ function StatsBody({ stats, profiles, me }: { stats: Stats; profiles: Profile[];
                   <td>{int(p.firstFinds)}</td>
                   <td>{int(p.uniques)}</td>
                   <td>{int(p.exclusives)}</td>
-                  <td>{int(p.drinks)}</td>
+                  <td>{pints(p.pints)}</td>
                   <td>{p.avgRating == null ? '–' : dec1(p.avgRating)}</td>
                   <td>
                     {int(p.currentStreak)} / {int(p.bestStreak)}
@@ -167,30 +165,30 @@ function StatsBody({ stats, profiles, me }: { stats: Stats; profiles: Profile[];
       </ChartCard>
 
       <ChartCard
-        title="Drinks by day of the week"
-        sub="A drink after midnight counts for the night before"
+        title="Pints by day of the week"
+        sub="Pints’ worth. A drink after midnight counts for the night before."
         legend={series}
-        table={{ head: ['Day', ...series.map((s) => s.label), 'Total'], rows: dow.map((d) => rowOf(d.label, series, d.values)) }}
+        table={{ head: ['Day', ...series.map((s) => s.label), 'Total'], rows: dow.map((d) => rowOf(d.label, series, d.values, pints)) }}
       >
-        <Columns data={dow} series={series} xTick={(i) => DOW_SHORT[i]} />
+        <Columns data={dow} series={series} xTick={(i) => DOW_SHORT[i]} format={pints} />
       </ChartCard>
 
       <ChartCard
-        title="Drinks by time of day"
+        title="Pints by time of day"
         legend={series}
-        table={{ head: ['Hour', ...series.map((s) => s.label), 'Total'], rows: hours.map((d) => rowOf(d.label, series, d.values)) }}
+        table={{ head: ['Hour', ...series.map((s) => s.label), 'Total'], rows: hours.map((d) => rowOf(d.label, series, d.values, pints)) }}
       >
-        <Columns data={hours} series={series} xTick={(i) => (i % 4 === 0 ? hh(HOUR_ORDER[i]) : null)} />
+        <Columns data={hours} series={series} xTick={(i) => (i % 4 === 0 ? hh(HOUR_ORDER[i]) : null)} format={pints} />
       </ChartCard>
 
       <ChartCard
         title="When you drink"
-        sub="Everyone’s drinks, by day and hour"
+        sub="Everyone’s pints, by day and hour"
         table={{
           head: ['Day', ...heat.filter((_, i) => i % 3 === 0).map((h) => `${hh(h)}–${hh((h + 3) % 24)}`)],
           rows: stats.dowHour.map((row, d) => [
             DOW_SHORT[d],
-            ...heat.filter((_, i) => i % 3 === 0).map((h) => row[h] + row[(h + 1) % 24] + row[(h + 2) % 24]),
+            ...heat.filter((_, i) => i % 3 === 0).map((h) => pints(row[h] + row[(h + 1) % 24] + row[(h + 2) % 24])),
           ]),
         }}
       >
@@ -200,20 +198,21 @@ function StatsBody({ stats, profiles, me }: { stats: Stats; profiles: Profile[];
           values={stats.dowHour.map((row) => heat.map((h) => row[h]))}
           colTick={(c) => (c % 4 === 0 ? hh(heat[c]) : null)}
           cellTitle={(r, c) => `${DOW_LONG[r]} ${hh(heat[c])}:00`}
-          unit="drinks"
+          unit="pints"
+          format={pints}
         />
       </ChartCard>
 
       <ChartCard
         title="Every day"
-        sub="Drinks per day (4am to 4am)"
+        sub="Pints per day (4am to 4am)"
         empty={!calendarDays.length}
         table={{
-          head: ['Day', 'Drinks'],
-          rows: calendarDays.filter((d) => stats.calendar.get(d)).map((d) => [dayKeyLabel(d), stats.calendar.get(d) ?? 0]),
+          head: ['Day', 'Pints'],
+          rows: calendarDays.filter((d) => stats.calendar.get(d)).map((d) => [dayKeyLabel(d), pints(stats.calendar.get(d) ?? 0)]),
         }}
       >
-        <CalendarHeat days={calendarDays} values={stats.calendar} dayTitle={(d) => dayKeyLabel(d)} unit="drinks" />
+        <CalendarHeat days={calendarDays} values={stats.calendar} dayTitle={(d) => dayKeyLabel(d)} unit="pints" format={pints} />
       </ChartCard>
 
       <ChartCard
@@ -310,22 +309,23 @@ function StatsBody({ stats, profiles, me }: { stats: Stats; profiles: Profile[];
 
       <ChartCard
         title="Places"
-        sub="Most drinks"
+        sub="Most pints"
         empty={!stats.venues.length}
-        table={{ head: ['Place', 'Drinks', 'New beers', 'Visits', 'Avg rating'], rows: stats.venues.map((v) => [v.venue.name, v.drinks, v.uniques, v.days, dec1(v.avgRating)]) }}
+        table={{ head: ['Place', 'Pints', 'New beers', 'Visits', 'Avg rating'], rows: stats.venues.map((v) => [v.venue.name, pints(v.pints), v.uniques, v.days, dec1(v.avgRating)]) }}
       >
         <BarList
           items={stats.venues.slice(0, 12).map((v) => ({
             key: v.venue.id,
             label: v.venue.name,
             sub: v.uniques ? `${int(v.uniques)} new` : undefined,
-            value: v.drinks,
+            value: v.pints,
+            display: pints(v.pints),
             href: `#/place/${v.venue.id}`,
             tip: (
               <TipRows
                 title={v.venue.name}
                 rows={[
-                  { label: 'drinks', value: int(v.drinks) },
+                  { label: 'pints', value: pints(v.pints) },
                   { label: 'new beers', value: int(v.uniques) },
                   { label: 'visits', value: int(v.days) },
                   { label: 'average rating', value: dec1(v.avgRating) },
@@ -340,14 +340,14 @@ function StatsBody({ stats, profiles, me }: { stats: Stats; profiles: Profile[];
         title="Breweries"
         sub="Different beers from each"
         empty={!stats.breweries.length}
-        table={{ head: ['Brewery', 'Different', 'Drinks', 'Avg score'], rows: stats.breweries.map((b) => [b.brewery, b.uniques, b.drinks, b.avgScore == null ? '–' : dec1(b.avgScore)]) }}
+        table={{ head: ['Brewery', 'Different', 'Pints', 'Avg score'], rows: stats.breweries.map((b) => [b.brewery, b.uniques, pints(b.pints), b.avgScore == null ? '–' : dec1(b.avgScore)]) }}
       >
         <BarList
           items={stats.breweries.slice(0, 12).map((b) => ({
             key: b.brewery,
             label: b.brewery,
             value: b.uniques,
-            tip: <TipRows title={b.brewery} rows={[{ label: 'different beers', value: int(b.uniques) }, { label: 'drinks', value: int(b.drinks) }]} />,
+            tip: <TipRows title={b.brewery} rows={[{ label: 'different beers', value: int(b.uniques) }, { label: 'pints', value: pints(b.pints) }]} />,
           }))}
         />
       </ChartCard>
@@ -382,9 +382,10 @@ function StatsBody({ stats, profiles, me }: { stats: Stats; profiles: Profile[];
   );
 }
 
-function rowOf(label: string, series: SeriesDef[], values: Record<string, number>): Array<string | number> {
+function rowOf(label: string, series: SeriesDef[], values: Record<string, number>, format?: (n: number) => string): Array<string | number> {
   const vals = series.map((s) => values[s.key] ?? 0);
-  return [label, ...vals, vals.reduce((a, b) => a + b, 0)];
+  const total = vals.reduce((a, b) => a + b, 0);
+  return format ? [label, ...vals.map(format), format(total)] : [label, ...vals, total];
 }
 
 function Tile({ label, value, sub }: { label: string; value: string; sub?: string }) {
