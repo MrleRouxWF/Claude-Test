@@ -143,6 +143,19 @@ body {
   line-height: 1.4;
   overscroll-behavior-y: none;
 }
+/* The page itself never scrolls: each screen scrolls inside main.app and the tab bar sits below it in the flow.
+   On iOS 26 a bar fixed to the bottom of a scrolling page comes loose once the keyboard has been open (WebKit bug
+   297779) and drifts up the screen with the scroll; with no page to scroll, it can't (see src/lib/screen.ts). */
+html,
+body,
+#root {
+  height: 100%;
+  overflow: hidden;
+}
+#root {
+  display: flex;
+  flex-direction: column;
+}
 button,
 input,
 select,
@@ -219,10 +232,16 @@ h3 {
 
 /* ------------------------------------------------------------------ shell */
 .app {
-  max-width: 600px;
-  margin: 0 auto;
-  min-height: 100dvh;
-  padding: calc(var(--safe-t) + 8px) 14px calc(var(--nav-h) + var(--safe-b) + 24px);
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: none;
+  /* a 600px column in the middle of a wider screen, which scrolls from anywhere across it */
+  padding: calc(var(--safe-t) + 8px) max(14px, calc((100% - 600px) / 2 + 14px)) calc(var(--safe-b) + 24px);
+}
+.app.tabbed {
+  padding-bottom: 24px; /* the tab bar below keeps clear of the home indicator */
 }
 .topbar {
   display: flex;
@@ -256,14 +275,10 @@ h3 {
 }
 
 .nav {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  position: relative; /* in the flow under the screen, never fixed: see #root */
+  flex: none;
   z-index: 20;
   background: color-mix(in srgb, var(--surface) 92%, transparent);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   border-top: 1px solid var(--border);
   padding-bottom: var(--safe-b);
 }
@@ -834,12 +849,17 @@ textarea.input {
 }
 .save-bar {
   position: sticky;
-  bottom: calc(var(--nav-h) + var(--safe-b) + 8px);
+  /* A sticky bar keeps inside its frame's padding, so these take the frame's 24px back: 8px above the tab bar, or
+     10px above the home indicator on a screen without one (see .app) */
+  bottom: -16px;
   margin-top: 18px;
   display: flex;
   flex-direction: column;
   gap: 8px;
   z-index: 5;
+}
+.app:not(.tabbed) .save-bar {
+  bottom: -14px;
 }
 .picked {
   display: flex;
@@ -1277,7 +1297,7 @@ code {
 .app.fill {
   display: flex;
   flex-direction: column;
-  padding-bottom: calc(var(--nav-h) + var(--safe-b) + 12px);
+  padding-bottom: 12px;
 }
 .map-page,
 .map-body,

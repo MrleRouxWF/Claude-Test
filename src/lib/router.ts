@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { screenScroller } from './screen';
 
 export interface Route {
   path: string; // e.g. /beer/abc
@@ -17,6 +18,8 @@ const listeners = new Set<() => void>();
 window.addEventListener('hashchange', () => {
   current = parse();
   listeners.forEach((l) => l());
+  // each screen starts at the top; it scrolls in its frame, never the page (see screen.ts)
+  screenScroller()?.scrollTo(0, 0);
   window.scrollTo(0, 0);
 });
 

@@ -150,9 +150,17 @@ tested whatever the date.
   Referer anywhere and the tile servers refuse requests without one. Don’t cache tiles in the service worker or
   prefetch them (the policy bans bulk downloading). With no tiles (hidden, or none loaded) the container gets `.sky`.
   The tab fills the screen (`.app.fill`: a flex column the map takes the rest of, `.star-map` absolutely placed in it,
-  a `ResizeObserver` telling Leaflet), so the page never scrolls under the map and one finger drags it; keep it that
-  way, or dragging fights the page again (the e2e run drags it with one finger and checks the page didn’t scroll).
+  a `ResizeObserver` telling Leaflet), so the screen never scrolls under the map and one finger drags it; keep it
+  that way, or dragging fights the screen again (the e2e run drags it with one finger and checks nothing scrolled).
   The e2e run serves stand-in tiles for `tile.openstreetmap.org` and checks the Referer it gets.
+- **The page itself never scrolls** (`src/lib/screen.ts`): `html`, `body` and `#root` are a fixed frame, each screen
+  scrolls inside `main.app`, and the tab bar sits below it in the flow. On iOS 26 a bar fixed to the bottom of a
+  scrolling page comes loose once the keyboard has been open (WebKit bug 297779) and drifts up the screen with the
+  scroll; a member’s iPhone showed it on 1 January 2027. So never make the page scroll again or fix the tab bar to
+  the viewport. Scroll or hold `main.app` (`screenScroller`, `holdScreen`), never `window` or `body`; `.app` keeps
+  clear of the home indicator, `.app.tabbed` leaves that to the bar. `keepPageStill` puts the page back once the
+  keyboard has closed. Full-page screenshots open the frame out (`OPEN` in the e2e run). The e2e run checks the bar
+  stays at the bottom after typing and scrolling, but in Chromium: only an iPhone shows the bug itself.
 - **Migrations:** `0001_init.sql` to `0004_link_typed_places.sql` are live; never edit them. Add `0005_….sql` etc.
   (change a function they define by redefining it in the new file, as 0004 does), test locally, apply it (setup
   script or connector) and record the file name in `private.schema_migrations`. Check what landed by comparing `md5(prosrc)` per function with a local load of the

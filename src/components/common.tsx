@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { initials } from '../lib/format';
 import { cachedUrl, signedUrl } from '../lib/photoUrls';
+import { holdScreen } from '../lib/screen';
 import { setState, useApp } from '../lib/store';
 import type { Profile } from '../lib/types';
 import { Icon, type IconName } from './Icon';
@@ -99,13 +100,7 @@ export function useEscape(onClose: () => void) {
 
 export function Sheet({ title, onClose, children }: { title?: string; onClose: () => void; children: ReactNode }) {
   useEscape(onClose);
-  useEffect(() => {
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = prev;
-    };
-  }, []);
+  useEffect(() => holdScreen(), []);
   return (
     <div className="sheet-backdrop" onClick={onClose}>
       <div className="sheet" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>

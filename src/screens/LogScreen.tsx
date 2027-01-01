@@ -643,7 +643,7 @@ export function LogScreen({ editId }: { editId?: string }) {
         )}
       </div>
 
-      <div className="save-bar" style={{ bottom: 'calc(var(--safe-b) + 10px)' }}>
+      <div className="save-bar">
         {error && <Banner kind="bad">{error}</Banner>}
         <button className="btn primary block" style={{ minHeight: 54, fontSize: 17 }} disabled={!ready || saving} onClick={() => void save()}>
           {saving ? 'Saving…' : !form.beer ? 'Pick a beer' : !form.rating ? 'Give it a rating' : !mlOk ? 'Check the measure' : editId ? 'Save changes' : 'Save'}

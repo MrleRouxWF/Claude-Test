@@ -102,7 +102,7 @@ function Shell() {
   return (
     <>
       {/* the map tab fills the screen, so dragging moves the map and never the page */}
-      <main className={first === 'map' ? 'app fill' : 'app'} style={fullScreen ? { paddingBottom: 'calc(var(--safe-b) + 24px)' } : undefined}>
+      <main className={fullScreen ? 'app' : first === 'map' ? 'app tabbed fill' : 'app tabbed'}>
         {updateReady && (
           <div className="banner info" style={{ marginBottom: 10 }}>
             <Icon name="refresh" />

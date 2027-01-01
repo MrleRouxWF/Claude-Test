@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CAMERA, cameraTrouble, frameToJpeg, grabFrame } from '../lib/camera';
+import { holdScreen } from '../lib/screen';
 import { Banner, useEscape } from './common';
 
 type State = { kind: 'starting' } | { kind: 'live' } | { kind: 'taking' } | { kind: 'error'; message: string };
@@ -58,11 +59,10 @@ export function CameraView({
     const onVisibility = () => (document.hidden ? stop() : void start());
     void start();
     document.addEventListener('visibilitychange', onVisibility);
-    const overflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const release = holdScreen();
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
-      document.body.style.overflow = overflow;
+      release();
       stop();
     };
     // once: start and stop only touch refs and state setters

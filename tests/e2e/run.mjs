@@ -266,8 +266,11 @@ async function scan(page, code) {
 
 // screenshots without the toasts earlier steps left on screen
 const QUIET = '.toasts { display: none !important; }';
-// full-page shots: the fixed tab bar would land in the middle of the page
-const WHOLE = `${QUIET} .nav { display: none !important; }`;
+// full-page shots: the page is a fixed frame that the screen scrolls in, so open it out to the screen's length
+const OPEN =
+  'html, body, #root { height: auto !important; overflow: visible !important; } main.app { overflow: visible !important; flex: none !important; } .save-bar { position: static !important; }';
+const PAGE = `${QUIET} ${OPEN}`;
+const WHOLE = `${PAGE} .nav { display: none !important; }`;
 
 function shot(name) {
   const dir = join(root, 'tests', 'e2e', 'shots');
@@ -625,7 +628,7 @@ await step('the map: stars over OpenStreetMap’s streets (credited, told which 
   // the map has the screen to itself, so one finger moves it, and the page never scrolls
   assert.ok(await map.evaluate((el) => el.classList.contains('leaflet-touch-drag')));
   assert.equal(await map.evaluate((el) => getComputedStyle(el).touchAction), 'none');
-  assert.ok(await A.page.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1), 'the map tab scrolls');
+  assert.ok(await A.page.evaluate(() => (({ scrollHeight, clientHeight }) => scrollHeight <= clientHeight + 1)(document.querySelector('main.app'))), 'the map tab scrolls');
   const dragged = await chart.locator('svg .hit').first().getAttribute('data-star');
   const where = () => chart.locator(`svg .hit[data-star="${dragged}"]`).evaluate((c) => [Number(c.getAttribute('cx')), Number(c.getAttribute('cy'))]);
   const [x1, y1] = await where();
@@ -639,7 +642,7 @@ await step('the map: stars over OpenStreetMap’s streets (credited, told which 
   await A.page.waitForTimeout(500);
   const [x2, y2] = await where();
   assert.ok(x2 - x1 < -40 && y2 - y1 > 20, `the star moved by ${x2 - x1}, ${y2 - y1}`);
-  assert.equal(await A.page.evaluate(() => scrollY), 0);
+  assert.equal(await A.page.evaluate(() => document.querySelector('main.app').scrollTop + scrollY), 0);
   // the streets can go: then no tile is asked for, and the stars are on a night sky
   await A.page.getByRole('button', { name: 'Hide the streets' }).click();
   await A.page.waitForFunction(() => !document.querySelector('.star-map img.leaflet-tile') && document.querySelector('.star-map').classList.contains('sky'));
@@ -913,7 +916,7 @@ await step('scanning a barcode fills in the beer from Open Food Facts', async ()
   assert.equal(await page.getByLabel('Brewery').inputValue(), 'Thornbridge');
   assert.equal(await page.getByLabel('Style').inputValue(), 'IPA');
   assert.equal(await page.getByLabel('ABV %').inputValue(), '7.4');
-  if (SHOTS) await page.screenshot({ path: shot('off-scan.png'), fullPage: true, style: QUIET });
+  if (SHOTS) await page.screenshot({ path: shot('off-scan.png'), fullPage: true, style: PAGE });
   await page.getByRole('button', { name: 'Use this beer' }).click();
   await pickRating(page, 8);
   await page.getByRole('button', { name: 'Save', exact: true }).click();
@@ -985,7 +988,7 @@ await step('Open Food Facts is searched on a tap, never while typing', async () 
   assert.equal(await page.getByRole('button', { name: /^Neck Oil Session IPA/ }).count(), 1);
   assert.equal(await page.getByRole('button', { name: /Chardonnay/ }).count(), 0);
   await page.getByRole('button', { name: /^Gamma Ray American Pale Ale/ }).waitFor();
-  if (SHOTS) await page.screenshot({ path: shot('off-search.png'), fullPage: true, style: QUIET });
+  if (SHOTS) await page.screenshot({ path: shot('off-search.png'), fullPage: true, style: PAGE });
   await page.getByRole('button', { name: /^Neck Oil Session IPA/ }).click();
   await page.getByText('From Open Food Facts. Check it against the can or pump clip.').waitFor();
   assert.equal(await page.getByLabel('Brewery').inputValue(), 'Beavertown');
@@ -1008,7 +1011,7 @@ await step('a scanned can close to a beer logged from a list asks first, then is
   // Open Food Facts calls it “Jaipur IPA”; the group logged “Jaipur” from the festival list
   await page.getByText('From Open Food Facts · barcode 5012345678917. Check it against the can or pump clip.').waitFor({ timeout: 20_000 });
   assert.equal(await page.getByLabel('Beer name').inputValue(), 'Jaipur IPA');
-  if (SHOTS) await page.screenshot({ path: shot('off-near-list.png'), fullPage: true, style: QUIET });
+  if (SHOTS) await page.screenshot({ path: shot('off-near-list.png'), fullPage: true, style: PAGE });
   // read off a can, so the group’s beer is the main button and a new beer the second choice
   const match = page.locator('.banner', { hasText: 'Is it one of these?' }).getByRole('button', { name: 'Jaipur · Thornbridge' });
   assert.match(await match.getAttribute('class'), /\bprimary\b/);
@@ -1475,6 +1478,48 @@ await step('from the start until the first log, Stats and the map say nothing’
   await A.page.getByText(/^Practice run · the count starts/).waitFor();
 });
 
+await step('the page itself never scrolls, only each screen in its frame, so the tab bar stays at the bottom, after typing too', async () => {
+  const { page } = A;
+  const frame = page.locator('main.app');
+  const bar = page.getByRole('navigation', { name: 'Main' });
+  const barAtBottom = () => page.evaluate(() => Math.abs(document.querySelector('nav.nav').getBoundingClientRect().bottom - innerHeight) <= 1);
+  // typing opens the keyboard on a phone; on iOS 26 that set a bar fixed to the bottom loose (WebKit bug 297779)
+  await page.goto(`${site.url}/#/beers`);
+  await page.getByLabel('Search beers').fill('pale');
+  await page.getByLabel('Search beers').blur();
+  await page.getByLabel('Search beers').fill('');
+  await bar.getByRole('link', { name: 'Home', exact: true }).click();
+  await page.locator('.hero-figure').waitFor();
+  assert.ok(await frame.evaluate((el) => el.scrollHeight > el.clientHeight + 100), 'Home should be longer than the screen');
+  // a finger swipes up the middle of the screen: the screen scrolls in its frame, the page doesn't
+  const finger = await A.context.newCDPSession(page);
+  const { width, height } = page.viewportSize();
+  const at = (y) => [{ x: width / 2, y }];
+  await finger.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at(height * 0.75) });
+  for (let i = 1; i <= 20; i++) await finger.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: at(height * 0.75 - i * 15) });
+  await finger.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await finger.detach();
+  await page.waitForTimeout(300);
+  assert.ok((await frame.evaluate((el) => el.scrollTop)) > 100, 'a finger didn’t scroll the screen');
+  assert.equal(await page.evaluate(() => scrollY), 0);
+  assert.ok(await barAtBottom(), 'the tab bar left the bottom of the screen');
+  // there's no page to scroll
+  await page.evaluate(() => window.scrollTo(0, 400));
+  assert.equal(await page.evaluate(() => scrollY), 0);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1));
+  // each screen starts at the top, and a sheet holds the screen behind it still
+  await bar.getByRole('link', { name: 'Beers', exact: true }).click();
+  await page.getByRole('heading', { name: 'Beers' }).waitFor();
+  assert.equal(await frame.evaluate((el) => el.scrollTop), 0);
+  await page.getByRole('link', { name: 'Log a beer' }).click();
+  await page.getByRole('button', { name: 'How we rate' }).click();
+  await page.getByRole('dialog', { name: 'How we rate' }).waitFor();
+  assert.equal(await frame.evaluate((el) => getComputedStyle(el).overflowY), 'hidden');
+  await page.getByRole('dialog', { name: 'How we rate' }).getByRole('button', { name: 'Close' }).click();
+  assert.equal(await frame.evaluate((el) => getComputedStyle(el).overflowY), 'auto');
+  await page.getByRole('button', { name: 'Close' }).first().click();
+});
+
 if (SHOTS) await screenshots();
 
 await browser.close();
@@ -1501,7 +1546,7 @@ async function screenshots() {
     await A.page.goto(`${site.url}/#/stats`);
     await A.page.getByRole('heading', { name: 'Different beers vs target' }).waitFor();
     await A.page.waitForTimeout(300);
-    await A.page.screenshot({ path: join(out, `stats-${name}.png`), fullPage: true });
+    await A.page.screenshot({ path: join(out, `stats-${name}.png`), fullPage: true, style: OPEN });
     await A.page.goto(`${site.url}/#/map`);
     await A.page.locator('.star-layer svg .star').first().waitFor();
     await A.page.waitForFunction(() => document.querySelectorAll('.star-map img.leaflet-tile').length >= 4 && [...document.querySelectorAll('.star-map img.leaflet-tile')].every((t) => t.complete));
@@ -1538,7 +1583,7 @@ async function screenshots() {
   await A.page.getByRole('button', { name: /Yorkshire Stingo/ }).click();
   await pickRating(A.page, 9);
   await A.page.getByRole('button', { name: /The Crown/ }).waitFor();
-  await A.page.screenshot({ path: join(out, 'log-light.png'), fullPage: true });
+  await A.page.screenshot({ path: join(out, 'log-light.png'), fullPage: true, style: OPEN });
   await A.page.getByRole('button', { name: 'How we rate' }).click();
   await A.page.waitForTimeout(300);
   await A.page.screenshot({ path: join(out, 'rating-guide.png'), style: QUIET });
